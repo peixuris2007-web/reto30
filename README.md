@@ -94,24 +94,27 @@ Cada día a las 21:00 (22:00 en verano), a quien no haya completado sus hábitos
 
 ## 11. Actualizaciones (12 de diciembre)
 
-Para que funcionen las **reacciones con emoji** y el **mural de logros**, pega cada uno de estos archivos en **SQL Editor** → *New query* → **Run** (se pueden ejecutar más de una vez):
+Para que funcionen las **reacciones con emoji**, el **mural de logros** y la **semana** (días y hora de cada hábito, y el planificador con ladrillos), pega entero el archivo `supabase/PENDIENTE_pegar_en_supabase.sql` en **SQL Editor** → *New query* → **Run**. Se puede ejecutar más de una vez. Junta estos tres:
 
 1. `supabase/migrations/20261212170000_reactions.sql`
 2. `supabase/migrations/20261212180000_mural.sql`
+3. `supabase/migrations/20261212190000_semana.sql`
 
 Después vuelve a publicar las dos funciones (Edge Functions → la función → pega su `index.ts` → Deploy):
 
 - **`notify`** (`supabase/functions/notify/index.ts`): avisa de los logros y los GIFs.
-- **`remind`** (`supabase/functions/remind/index.ts`): los hábitos creados antes de empezar cuentan desde el día 1 aunque se adelante la fecha.
+- **`remind`** (`supabase/functions/remind/index.ts`): los hábitos creados antes de empezar cuentan desde el día 1 aunque se adelante la fecha, y solo avisa de los hábitos que tocan ese día de la semana.
 
-Opcional: para buscar GIFs en el chat, crea una clave gratis en developers.giphy.com y pégala en `GIPHY_API_KEY` de `docs/config.js`. Sin ella, el botón GIF abre los GIFs del móvil.
+El buscador de GIFs del chat ya lleva su clave gratis de GIPHY (`GIPHY_API_KEY` en `docs/config.js`, tope de 100 búsquedas por hora, sin coste).
 
 ---
 
 ## Qué hace la app
 
 - **Hoy:** marcas hábitos, sumas minutos/km/páginas con + y −, anotas cómo ha ido el día y subes pruebas (foto o vídeo). Puedes rellenar días anteriores con ‹.
-- **Compañero:** sus hábitos de hoy, lo que se saltó ayer y botones para **darle un toque** (le llega una notificación).
+- **Semana:** tu semana en ladrillos. Arrastras cada hábito a su día y su hora, y añades lo demás (clases, trabajo…) tocando un hueco o con *+ Otra cosa*. En el móvil, para mover un ladrillo ya puesto, mantenlo pulsado y arrástralo. También puedes ver la semana de tu compañero.
+- **Hábitos con días y hora:** al crear un hábito eliges qué días toca (todos, de lunes a viernes…) y, si quieres, la hora. Los días que no toca no cuentan ni rompen la racha.
+- **Compañero:** sus hábitos de hoy, la lista de todos sus hábitos, lo que se saltó ayer y botones para **darle un toque** (le llega una notificación).
 - **Mural:** un tablón de corcho donde colgáis vuestros logros como polaroids, del día 1 al último. Tocas una foto y se ve en grande.
 - **Chat:** mensajes, fotos, vídeos, GIFs y reacciones con emoji. Al completar el día entero sale un aviso automático *"🔥 Enric ha completado el día"*.
 - **Progreso:** días perfectos, % de cumplimiento, mejor racha, mapa de los 30 días y gráficas de cada métrica.

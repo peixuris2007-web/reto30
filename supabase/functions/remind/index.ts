@@ -54,7 +54,10 @@ Deno.serve(async (req) => {
       // Igual que la app: un hábito creado antes de empezar cuenta desde el día 1.
       const fromOf = (h: { from_date: string; created_at?: string }) =>
         h.from_date > c.start_date && h.created_at && new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(new Date(h.created_at)) < h.from_date ? c.start_date : h.from_date;
-      const mine = (hs ?? []).filter((h) => h.owner === m.user_id && fromOf(h) <= today);
+      // Solo los hábitos que tocan hoy (0 = lunes … 6 = domingo; sin días = todos).
+      const dow = (new Date(today + "T12:00:00Z").getUTCDay() + 6) % 7;
+      const toca = (h: { days?: number[] | null }) => !Array.isArray(h.days) || !h.days.length || h.days.map(Number).includes(dow);
+      const mine = (hs ?? []).filter((h) => h.owner === m.user_id && fromOf(h) <= today && toca(h));
       if (!mine.length) continue;
       const v = (ls ?? []).find((l) => l.owner === m.user_id)?.vals ?? {};
       const missing = mine.filter((h) =>

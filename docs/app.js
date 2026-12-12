@@ -26,8 +26,8 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catc
 
 const S = {
   user: null, ch: null, members: [], profiles: {}, habits: [], logs: {}, msgs: [], reports: [], urls: {},
-  reacts: [], reactOK: false, pick: null, stick: true, lb: null, fresh: null,
-  tab: ["hoy", "duo", "chat", "mural", "prog", "hab"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "hoy",
+  reacts: [], reactOK: false, blocks: [], planOK: false, daysOK: false, semWho: null, pick: null, stick: true, lb: null, fresh: null,
+  tab: ["hoy", "sem", "duo", "chat", "mural", "prog", "hab"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "hoy",
   date: today(), ready: false, authMode: "signup",
 };
 
@@ -36,22 +36,31 @@ const partnerId = () => S.members.map((m) => m.user_id).find((id) => id !== S.us
 const nameOf = (id) => S.profiles[id]?.name || "Compañero";
 // Un hábito creado antes de empezar el reto cuenta desde el día 1, aunque luego se adelante la fecha de inicio.
 const fromOf = (h) => (S.ch && h.from_date > S.ch.start_date && h.created_at && ymd(new Date(h.created_at)) < h.from_date ? S.ch.start_date : h.from_date);
+// Días de la semana: 0 = lunes … 6 = domingo. Un hábito sin días elegidos toca todos los días.
+const DIAS = ["L", "M", "X", "J", "V", "S", "D"], DIASL = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"];
+const dowOf = (s) => (parse(s).getDay() + 6) % 7;
+const daysOf = (h) => (Array.isArray(h.days) && h.days.length && h.days.length < 7 ? h.days.map(Number).sort() : null);
+const sched = (h, d) => { const ds = daysOf(h); return !ds || ds.includes(dowOf(d)); };
+const daysTxt = (h) => { const ds = daysOf(h); if (!ds) return "todos los días"; const k = ds.join(""); return k === "01234" ? "de lunes a viernes" : k === "56" ? "fines de semana" : ds.map((d) => DIASL[d]).join(", "); };
+const habitSum = (h) => (h.kind === "check" ? "Sí / no" : `Meta: ${h.target} ${h.unit}`) + " · " + daysTxt(h) + (h.at ? " · " + h.at : "");
 const habitsOf = (id, date) => S.habits
-  .filter((h) => h.owner === id && !h.archived && (!date || fromOf(h) <= date))
+  .filter((h) => h.owner === id && !h.archived && (!date || (fromOf(h) <= date && sched(h, date))))
   .sort((a, b) => a.sort - b.sort || a.created_at.localeCompare(b.created_at));
 const logOf = (id, date) => S.logs[id + "_" + date];
 const val = (id, date, h) => Number(logOf(id, date)?.vals?.[h.id] || 0);
 const done = (id, date, h) => (h.kind === "check" ? val(id, date, h) >= 1 : val(id, date, h) >= Number(h.target || 1));
+// Día de descanso: ya tiene hábitos en marcha, pero ninguno toca ese día. No rompe la racha.
+const restDay = (id, d) => !habitsOf(id, d).length && S.habits.some((h) => h.owner === id && !h.archived && fromOf(h) <= d);
 const pct = (id, date) => { const hs = habitsOf(id, date); return hs.length ? hs.filter((h) => done(id, date, h)).length / hs.length : 0; };
 const dayN = (d = today()) => (S.ch ? diff(S.ch.start_date, d) + 1 : 0);
 const total = () => Number(S.ch?.days || 30);
 const block = () => Number(S.ch?.block || 7);
 function streak(id) {
   if (!S.ch) return { cur: 0, best: 0 };
-  const t = today(); let d = pct(id, t) >= 1 ? t : addD(t, -1), cur = 0;
-  while (d >= S.ch.start_date && pct(id, d) >= 1) { cur++; d = addD(d, -1); }
+  const t = today(); let d = pct(id, t) >= 1 || restDay(id, t) ? t : addD(t, -1), cur = 0;
+  for (; d >= S.ch.start_date; d = addD(d, -1)) { if (restDay(id, d)) continue; if (pct(id, d) >= 1) cur++; else break; }
   let best = 0, run = 0;
-  for (let x = S.ch.start_date; x <= t; x = addD(x, 1)) { if (pct(id, x) >= 1) { run++; best = Math.max(best, run); } else if (x !== t) run = 0; }
+  for (let x = S.ch.start_date; x <= t; x = addD(x, 1)) { if (restDay(id, x)) continue; if (pct(id, x) >= 1) { run++; best = Math.max(best, run); } else if (x !== t) run = 0; }
   return { cur, best };
 }
 const myMember = () => S.members.find((m) => m.user_id === S.user.id);
@@ -86,6 +95,9 @@ async function loadAll() {
   // Reacciones aparte: si la tabla aún no existe, la app sigue funcionando sin ellas.
   const rx = await sb.from("reactions").select("*").eq("challenge_id", cid);
   S.reactOK = !rx.error; S.reacts = rx.data || [];
+  // La semana y los días de cada hábito necesitan el paso de Supabase; sin él la app sigue igual.
+  const [bl, dk] = await Promise.all([sb.from("blocks").select("*").eq("challenge_id", cid), sb.from("habits").select("days,at").limit(1)]);
+  S.planOK = !bl.error; S.blocks = bl.data || []; S.daysOK = !dk.error;
   await loadProfiles();
   S.ready = true;
   if (!chan || chan.cid !== cid) subscribe(cid);
@@ -115,6 +127,11 @@ function subscribe(cid) {
       .on("postgres_changes", { event: "UPDATE", schema: "public", table: "reactions", filter: f }, (p) => { setReact(p.new); render(); })
       // Los borrados no se pueden filtrar: llegan con el id y se quita si está en la lista.
       .on("postgres_changes", { event: "DELETE", schema: "public", table: "reactions" }, (p) => { const n = S.reacts.length; S.reacts = S.reacts.filter((r) => r.id !== p.old?.id); if (S.reacts.length !== n) render(); });
+  }
+  if (S.planOK) {
+    chan.on("postgres_changes", { event: "INSERT", schema: "public", table: "blocks", filter: f }, (p) => { upsertBy(S.blocks, p.new); render(); })
+      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "blocks", filter: f }, (p) => { upsertBy(S.blocks, p.new); render(); })
+      .on("postgres_changes", { event: "DELETE", schema: "public", table: "blocks" }, (p) => { const n = S.blocks.length; S.blocks = S.blocks.filter((b) => b.id !== p.old?.id); if (S.blocks.length !== n) render(); });
   }
   chan.subscribe();
   chan.cid = cid;
@@ -282,10 +299,11 @@ const ICON = {
   duo: '<circle cx="8" cy="9" r="3.2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="16.5" cy="9" r="3.2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M2.5 19c.8-3 3-4.5 5.5-4.5s4.7 1.5 5.5 4.5M11 19c.8-3 3-4.5 5.5-4.5S21 16 21.7 19" fill="none" stroke="currentColor" stroke-width="2"/>',
   chat: '<path d="M4 5h16v11H9l-5 4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>',
   mural: '<rect x="3" y="5" width="18" height="15" rx="1.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="5" r="2.2" fill="currentColor"/><path d="M7 15l3-3 2.5 2.5L15 12l2 3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>',
+  sem: '<rect x="3" y="4.5" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><rect x="6.5" y="12" width="4.5" height="3" rx=".8" fill="currentColor"/><rect x="13" y="15.5" width="4.5" height="3" rx=".8" fill="currentColor"/>',
   prog: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>',
   hab: '<circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
 };
-const TABS = [["hoy", "Hoy"], ["duo", "Compañero"], ["chat", "Chat"], ["mural", "Mural"], ["prog", "Progreso"], ["hab", "Ajustes"]];
+const TABS = [["hoy", "Hoy"], ["sem", "Semana"], ["duo", "Compañero"], ["chat", "Chat"], ["mural", "Mural"], ["prog", "Progreso"], ["hab", "Ajustes"]];
 
 function ring(p, size = 56) {
   const r = size / 2 - 6, c = 2 * Math.PI * r, h = size / 2;
@@ -326,10 +344,10 @@ let pushHint = null;
 function habitRow(id, date, h, mine) {
   const v = val(id, date, h), ok = done(id, date, h), past = date < today();
   if (h.kind === "check") {
-    return `<div class="hb"><button class="ck ${ok ? "on" : !mine && past ? "no" : ""}" ${mine ? `data-act="tog" data-h="${h.id}"` : "disabled"} aria-label="${esc(h.name)}">${ok ? "✓" : !mine && past ? "✕" : ""}</button><div><b>${esc(h.name)}</b>${h.why ? `<div class="mut">${esc(h.why)}</div>` : ""}</div><span></span></div>`;
+    return `<div class="hb"><button class="ck ${ok ? "on" : !mine && past ? "no" : ""}" ${mine ? `data-act="tog" data-h="${h.id}"` : "disabled"} aria-label="${esc(h.name)}">${ok ? "✓" : !mine && past ? "✕" : ""}</button><div><b>${esc(h.name)}</b>${h.at ? ` <span class="mut">${esc(h.at)}</span>` : ""}${h.why ? `<div class="mut">${esc(h.why)}</div>` : ""}</div><span></span></div>`;
   }
   const t = Number(h.target || 1), f = Math.min(1, v / t);
-  return `<div class="hb"><span class="ck ${ok ? "on" : ""}" aria-hidden="true">${ok ? "✓" : ""}</span><div><b>${esc(h.name)}</b> <span class="mut">${esc(v)} / ${esc(t)} ${esc(h.unit)}</span><div class="bar"><i class="${ok ? "full" : ""}" style="width:${f * 100}%"></i></div></div>
+  return `<div class="hb"><span class="ck ${ok ? "on" : ""}" aria-hidden="true">${ok ? "✓" : ""}</span><div><b>${esc(h.name)}</b> <span class="mut">${esc(v)} / ${esc(t)} ${esc(h.unit)}${h.at ? " · " + esc(h.at) : ""}</span><div class="bar"><i class="${ok ? "full" : ""}" style="width:${f * 100}%"></i></div></div>
   ${mine ? `<div class="num"><button data-act="dec" data-h="${h.id}" aria-label="Menos">−</button><input inputmode="decimal" data-h="${h.id}" value="${v || ""}" placeholder="0" aria-label="${esc(h.name)}"><button data-act="inc" data-h="${h.id}" aria-label="Más">+</button></div>` : `<span class="pill">${Math.round(f * 100)}%</span>`}</div>`;
 }
 function vHoy() {
@@ -338,6 +356,7 @@ function vHoy() {
   if (pushHint === "off" || pushHint === "ios-browser") h += `<div class="card" style="margin-top:16px"><b>Activa las notificaciones</b><p class="mut" style="margin:4px 0 10px">${pushHint === "ios-browser" ? "En iPhone: botón Compartir → “Añadir a pantalla de inicio”, y abre la app desde el icono." : "Para enterarte de los toques, el chat y los recordatorios."}</p>${pushHint === "off" ? '<button class="b" data-act="push">Activar notificaciones</button>' : ""}</div>`;
   h += `<div class="datenav"><button data-act="prev" ${d > S.ch.start_date ? "" : "disabled"} aria-label="Día anterior">‹</button><h2>${d === today() ? "Hoy" : esc(fmtDay(d))}${dayN(d) >= 1 ? ` · día ${dayN(d)}` : ""}</h2><button data-act="next" ${d < today() ? "" : "disabled"} aria-label="Día siguiente">›</button></div>`;
   const prox = habitsOf(S.user.id).filter((x) => fromOf(x) > d);
+  if (!hs.length && restDay(S.user.id, d)) return h + `<div class="card"><h3>${d === today() ? "Hoy" : "Este día"} descansas</h3><p class="mut" style="margin-bottom:0">Ningún hábito toca los ${DIASL[dowOf(d)]}. Lo cambias en cada hábito o en la Semana.</p></div>`;
   if (!hs.length && (d < S.ch.start_date || prox.length)) {
     const ini = d < S.ch.start_date ? S.ch.start_date : prox.map(fromOf).sort()[0];
     const cuando = ini === addD(today(), 1) ? "mañana" : "el " + fmtDay(ini);
@@ -368,7 +387,13 @@ function vDuo() {
   const pdd = logOf(p, t) || {}, proofs = S.msgs.filter((m) => m.sender === p && m.media_path).slice(-6).reverse();
   let h = banner() + `<h2>${esc(nameOf(p))} hoy</h2>`;
   if (S.profiles[p]?.goal) h += `<div class="card"><span class="mut">Su objetivo</span><div><b>${esc(S.profiles[p].goal)}</b></div></div>`;
-  h += `<div class="card">${hs.length ? hs.map((x) => habitRow(p, t, x, false)).join("") : '<p class="mut">Aún no ha puesto hábitos.</p>'}${pdd.note ? `<p class="mut" style="margin-bottom:0">“${esc(pdd.note)}”</p>` : ""}</div>`;
+  const all = habitsOf(p), fut = all.filter((x) => fromOf(x) > t);
+  const hoyTxt = hs.length ? hs.map((x) => habitRow(p, t, x, false)).join("")
+    : !all.length ? '<p class="mut">Aún no ha puesto hábitos.</p>'
+    : restDay(p, t) ? '<p class="mut">Hoy le toca descanso.</p>'
+    : `<p class="mut">Sus hábitos empiezan el ${esc(fmtDay(fut.map(fromOf).sort()[0]))}.</p>`;
+  h += `<div class="card">${hoyTxt}${pdd.note ? `<p class="mut" style="margin-bottom:0">“${esc(pdd.note)}”</p>` : ""}</div>`;
+  if (all.length) h += `<div class="card"><div class="row"><h3 style="margin:0" class="sp">Sus hábitos</h3>${S.planOK ? '<button class="link" data-act="semp">Ver su semana</button>' : ""}</div>${all.map((x) => `<div class="hbl"><b>${esc(x.name)}</b><div class="mut">${esc(habitSum(x))}${fromOf(x) > t ? " · empieza el " + esc(fmtDay(fromOf(x))) : ""}${x.why ? " · " + esc(x.why) : ""}</div></div>`).join("")}</div>`;
   if (missedY.length) h += `<div class="card" style="border:2px solid var(--acc)"><h3>Ayer se saltó: ${missedY.map((x) => esc(x.name)).join(", ")}</h3><p class="mut" style="margin:0">Dale un toque: le llegará una notificación.</p></div>`;
   const opts = [missedT[0] ? `¿Y lo de ${missedT[0].name} qué?` : "¡Vamos, que hoy se puede!", missedY[0] ? `Ayer no hiciste ${missedY[0].name}. Hoy no se perdona.` : "Racha intacta, sigue así 💪", "Disciplina > motivación", "Te estoy vigilando 👀"];
   h += `<div class="card"><h3>Darle un toque</h3><div class="chips">${opts.map((s) => `<button data-act="nudge" data-t="${esc(s)}">${esc(s)}</button>`).join("")}</div>
@@ -494,12 +519,18 @@ function vProg() {
   const ids = [S.user.id, partnerId()].filter(Boolean), T = total(), t = today(), past = Math.max(0, Math.min(T, dayN(t)));
   let h = banner() + `<h2>Progreso</h2><div class="grid2">`;
   for (const id of ids) {
-    const cells = Array.from({ length: T }, (_, i) => { const d = addD(S.ch.start_date, i); if (d > t) return "<i></i>"; const p = pct(id, d); return `<i class="${d === t ? "f" : ""}" title="${d} · ${Math.round(p * 100)}%" style="background:${p > 0 ? `color-mix(in srgb,var(--acc) ${20 + p * 80}%,var(--card))` : "var(--line)"}"></i>`; });
-    const ps = Array.from({ length: past }, (_, i) => pct(id, addD(S.ch.start_date, i)));
-    const full = ps.filter((p) => p >= 1).length, avg = past ? ps.reduce((a, b) => a + b, 0) / past : 0, s = streak(id);
+    const cells = Array.from({ length: T }, (_, i) => { const d = addD(S.ch.start_date, i); if (d > t) return "<i></i>"; if (restDay(id, d)) return `<i class="r" title="${d} · descanso"></i>`; const p = pct(id, d); return `<i class="${d === t ? "f" : ""}" title="${d} · ${Math.round(p * 100)}%" style="background:${p > 0 ? `color-mix(in srgb,var(--acc) ${20 + p * 80}%,var(--card))` : "var(--line)"}"></i>`; });
+    const ps = Array.from({ length: past }, (_, i) => addD(S.ch.start_date, i)).filter((d) => !restDay(id, d)).map((d) => pct(id, d));
+    const full = ps.filter((p) => p >= 1).length, avg = ps.length ? ps.reduce((a, b) => a + b, 0) / ps.length : 0, s = streak(id);
     h += `<div class="card"><h3>${esc(nameOf(id))}</h3><div class="stats"><div><div class="stat">${full}</div><div class="mut">días perfectos</div></div><div><div class="stat">${Math.round(avg * 100)}%</div><div class="mut">cumplimiento</div></div><div><div class="stat">${s.best}</div><div class="mut">mejor racha</div></div></div><div class="heat">${cells.join("")}</div>`;
-    for (const hb of habitsOf(id).filter((x) => x.kind !== "check")) {
-      const days = Array.from({ length: T }, (_, i) => addD(S.ch.start_date, i)), vals = days.map((d) => (d <= t ? val(id, d, hb) : 0));
+    for (const hb of habitsOf(id)) {
+      const days = Array.from({ length: T }, (_, i) => addD(S.ch.start_date, i));
+      if (hb.kind === "check") {
+        const st = days.map((d) => (d > t || fromOf(hb) > d ? "" : done(id, d, hb) ? "on" : !sched(hb, d) ? "r" : d === t ? "" : "x"));
+        h += `<div style="margin-top:12px"><div class="row"><b>${esc(hb.name)}</b><span class="sp"></span><span class="mut">${st.filter((x) => x === "on").length} de ${st.filter((x) => x === "on" || x === "x").length + (st[days.indexOf(t)] === "" && sched(hb, t) && fromOf(hb) <= t ? 1 : 0)} días</span></div><div class="dots">${st.map((c, i) => `<i class="${c}" title="${days[i]}"></i>`).join("")}</div></div>`;
+        continue;
+      }
+      const vals = days.map((d) => (d <= t ? val(id, d, hb) : 0));
       const mx = Math.max(Number(hb.target || 1), ...vals), sum = vals.reduce((a, b) => a + b, 0);
       h += `<div style="margin-top:12px"><div class="row"><b>${esc(hb.name)}</b><span class="sp"></span><span class="mut">total ${esc(+sum.toFixed(1))} ${esc(hb.unit)}</span></div><div class="bars">${vals.map((v, i) => `<i class="${v ? "" : "z"}" title="${days[i]}: ${v}" style="height:${Math.max(3, (v / mx) * 100)}%"></i>`).join("")}</div></div>`;
     }
@@ -515,8 +546,8 @@ function vProg() {
 function vHab() {
   const hs = habitsOf(S.user.id), me = S.profiles[S.user.id] || {};
   const pushTxt = { on: "Activadas en este móvil ✓", off: "Desactivadas", denied: "Bloqueadas: actívalas en los ajustes del móvil", "ios-browser": "En iPhone, primero añade la app a la pantalla de inicio", unsupported: "Este navegador no las admite" }[pushHint] || "…";
-  return banner() + `<h2>Mis hábitos</h2><div class="card">${hs.length ? hs.map((h) => `<div class="hb"><span class="ck ${h.kind === "check" ? "" : "on"}" aria-hidden="true">${h.kind === "check" ? "✓" : "#"}</span><div><b>${esc(h.name)}</b><div class="mut">${h.kind === "check" ? "Sí / no cada día" : `Meta diaria: ${esc(h.target)} ${esc(h.unit)}`}${h.why ? " · " + esc(h.why) : ""}</div></div><button data-act="edith" data-h="${h.id}">Editar</button></div>`).join("") : '<p class="mut">Sin hábitos todavía.</p>'}
-  <button class="p" data-act="newh" style="margin-top:10px">+ Añadir hábito</button></div>
+  return banner() + `<h2>Mis hábitos</h2><div class="card">${hs.length ? hs.map((h) => `<div class="hb"><span class="ck ${h.kind === "check" ? "" : "on"}" aria-hidden="true">${h.kind === "check" ? "✓" : "#"}</span><div><b>${esc(h.name)}</b><div class="mut">${esc(habitSum(h))}${h.why ? " · " + esc(h.why) : ""}</div></div><button data-act="edith" data-h="${h.id}">Editar</button></div>`).join("") : '<p class="mut">Sin hábitos todavía.</p>'}
+  <div class="row" style="margin-top:10px"><button class="p" data-act="newh">+ Añadir hábito</button><button class="b" data-tab="sem">Montar mi semana</button></div></div>
   <h2>Apariencia</h2><div class="card"><div class="chips" style="margin:0" role="group" aria-label="Tema">${[["auto", "Automático"], ["claro", "Claro"], ["oscuro", "Oscuro"]].map(([k, l]) => `<button data-act="theme" data-t="${k}" class="${tema() === k ? "sel" : ""}" aria-pressed="${tema() === k}">${l}</button>`).join("")}</div>${tema() === "auto" ? '<p class="mut" style="margin:8px 0 0">Sigue el modo claro u oscuro del móvil.</p>' : ""}</div>
   <h2>Notificaciones</h2><div class="card"><p style="margin-top:0">${esc(pushTxt)}</p>${pushHint === "off" ? '<button class="b" data-act="push">Activar notificaciones</button>' : ""}${pushHint === "on" ? '<button data-act="testpush">Probar</button>' : ""}</div>
   <h2>Mi perfil</h2><div class="card form"><label>Tu nombre<input id="pName" value="${esc(me.name || "")}" maxlength="30"></label><label>Qué quieres conseguir en estos ${total()} días<textarea id="pGoal">${esc(me.goal || "")}</textarea></label><button data-act="saveme">Guardar</button></div>
@@ -547,6 +578,7 @@ function setTema(t) { try { localStorage.setItem("tema", t); } catch {} document
 
 let pending = false;
 function render() {
+  if (dg?.on) { dg.again = true; return; } // no repintar mientras se arrastra un ladrillo
   const v = $("#view"), ae = document.activeElement;
   if (ae && v.contains(ae) && /INPUT|TEXTAREA|SELECT/.test(ae.tagName)) { pending = true; if (S.ch) { header(); nav(); } return; }
   pending = false; header();
@@ -558,7 +590,7 @@ function render() {
   if (!S.ch) { v.innerHTML = vStart(); return; }
   if (S.tab === "chat") markSeen(); // antes de pintar la barra, para que el contador ya salga a 0
   nav();
-  v.innerHTML = { hoy: vHoy, duo: vDuo, chat: vChat, mural: vMural, prog: vProg, hab: vHab }[S.tab]();
+  v.innerHTML = { hoy: vHoy, sem: vSem, duo: vDuo, chat: vChat, mural: vMural, prog: vProg, hab: vHab }[S.tab]();
   lightbox();
   if (S.tab === "chat" && S.stick) toBottom();
 }
@@ -573,6 +605,197 @@ const onMediaLoad = (e) => { if (S.tab === "chat" && S.stick && e.target.closest
 document.addEventListener("load", onMediaLoad, true);
 document.addEventListener("loadedmetadata", onMediaLoad, true);
 
+/* ================= semana: ladrillos ================= */
+const SLOT = 26; // píxeles por media hora
+const toMin = (s) => { const [a, b] = String(s || "0:0").split(":").map(Number); return (a || 0) * 60 + (b || 0); };
+const hm = (m) => pad(Math.floor(m / 60) % 24) + ":" + pad(m % 60);
+const COLS = ["#1d2fd6", "#ff4d1a", "#2fae5d", "#8e44ad", "#f2b31b", "#0aa1c2", "#e3342f", "#6b7280"];
+const hColor = (h) => COLS[hashN(h.id) % 6];
+const habOfB = (b) => (b.habit_id ? S.habits.find((x) => x.id === b.habit_id) : null);
+const bColor = (b) => { const h = habOfB(b); return h ? hColor(h) : b.color || COLS[7]; };
+const bTitle = (b) => habOfB(b)?.name || b.title;
+const liveBlocks = (id) => S.blocks.filter((b) => b.owner === id && (!b.habit_id || (habOfB(b) && !habOfB(b).archived)));
+// Lo que dura el ladrillo de un hábito: sus minutos u horas si los tiene; si no, una hora.
+const habitDur = (h) => { const t = Number(h.target) || 0, m = h.unit === "min" ? t : h.unit === "horas" ? t * 60 : 60; return Math.min(240, Math.max(30, Math.round(m / 15) * 15)); };
+// Ladrillos que se pisan en el mismo día: se ponen uno al lado del otro.
+function lanes(list) {
+  const s = [...list].sort((a, b) => a.start_min - b.start_min || b.dur - a.dur), out = [];
+  let cl = [], end = -1;
+  const flush = () => { const ln = [], part = []; for (const b of cl) { let i = ln.findIndex((e) => e <= b.start_min); if (i < 0) { i = ln.length; ln.push(0); } ln[i] = b.start_min + b.dur; part.push([b, i]); } part.forEach((x) => out.push([...x, ln.length])); cl = []; };
+  for (const b of s) { if (cl.length && b.start_min >= end) flush(); cl.push(b); end = Math.max(cl.length === 1 ? 0 : end, b.start_min + b.dur); }
+  if (cl.length) flush();
+  return out;
+}
+function vSem() {
+  const me = S.user.id, p = partnerId(), who = p && S.semWho === p ? p : me, mine = who === me;
+  let h = banner();
+  if (p) h += `<div class="chips" style="margin-top:16px" role="group" aria-label="De quién"><button data-act="semwho" data-w="me" class="${mine ? "sel" : ""}">Mi semana</button><button data-act="semwho" data-w="p" class="${mine ? "" : "sel"}">Semana de ${esc(nameOf(p))}</button></div>`;
+  else h += `<h2>Mi semana</h2>`;
+  if (!S.planOK) return h + `<div class="card"><h3>Falta activar la semana</h3><p class="mut" style="margin-bottom:0">Hay que hacer un paso en Supabase (README, apartado 11). Mientras tanto, los hábitos siguen funcionando como siempre.</p></div>`;
+  const bl = liveBlocks(who), hs = habitsOf(who), td = dowOf(today());
+  const h0 = Math.min(6, ...bl.map((b) => Math.floor(b.start_min / 60)));
+  const loose = (d) => hs.filter((x) => (!daysOf(x) || daysOf(x).includes(d)) && !bl.some((b) => b.habit_id === x.id && b.dow === d));
+  const col = (d) => lanes(bl.filter((b) => b.dow === d)).map(([b, i, n]) => `<div class="blk ${mine ? "mv" : ""}" data-bid="${b.id}" style="top:${((b.start_min - h0 * 60) / 30) * SLOT}px;height:${(b.dur / 30) * SLOT - 2}px;left:${(i / n) * 100}%;width:calc(${100 / n}% - 2px);--c:${bColor(b)}"><b>${esc(bTitle(b))}</b><small>${hm(b.start_min)}</small></div>`).join("");
+  h += `<div class="wk ${mine ? "mine" : ""}" style="--slot:${SLOT}px">
+  <div class="wr wh"><span></span>${DIAS.map((l, i) => `<b class="${i === td ? "td" : ""}">${l}</b>`).join("")}</div>
+  <div class="wr wl"><span>sin<br>hora</span>${DIAS.map((_, d) => `<div>${loose(d).map((x) => `<i style="--c:${hColor(x)}">${esc(x.name)}</i>`).join("")}</div>`).join("")}</div>
+  <div class="wr wb" style="height:${(24 - h0) * 2 * SLOT}px"><div class="wt">${Array.from({ length: 24 - h0 }, (_, i) => `<span>${pad(h0 + i)}</span>`).join("")}</div>
+  ${DIAS.map((_, d) => `<div class="col ${d === td ? "td" : ""}" data-dow="${d}" data-h0="${h0}">${col(d)}</div>`).join("")}</div></div>`;
+  if (mine) h += `<div class="tray"><div class="mut">${hs.length ? "Arrastra un hábito a su día y hora · toca un hueco para añadir otra cosa" : "Añade hábitos en Ajustes o pon aquí tus clases, trabajo…"}</div><div class="tb">${hs.map((x) => `<span class="brick" data-hid="${x.id}" style="--c:${hColor(x)}">${esc(x.name)}</span>`).join("")}<button class="b" data-act="newblk">+ Otra cosa</button></div></div>`;
+  else if (!bl.length && !hs.length) h += `<p class="mut">Aún no ha montado su semana.</p>`;
+  return h;
+}
+
+/* ---- guardar ---- */
+async function ensureDay(h, d) {
+  const ds = daysOf(h);
+  if (!ds || ds.includes(d)) return;
+  const nd = [...ds, d].sort(), days = nd.length === 7 ? null : nd;
+  const { error } = await sb.from("habits").update({ days }).eq("id", h.id);
+  if (error) return fail(error);
+  h.days = days; toast(`${h.name}: ahora también los ${DIASL[d]}`);
+}
+async function dropDay(h, d) {
+  const ds = daysOf(h);
+  if (!ds || !ds.includes(d) || ds.length < 2 || S.blocks.some((b) => b.habit_id === h.id && b.dow === d)) return;
+  const nd = ds.filter((x) => x !== d);
+  const { error } = await sb.from("habits").update({ days: nd }).eq("id", h.id);
+  if (!error) h.days = nd;
+}
+// Al guardar un hábito con días y hora, sus ladrillos aparecen solos en la semana.
+async function syncHabitBlocks(h, oldAt) {
+  if (!S.planOK) return;
+  const ds = daysOf(h) || [0, 1, 2, 3, 4, 5, 6], mine = S.blocks.filter((b) => b.habit_id === h.id);
+  const del = mine.filter((b) => !ds.includes(b.dow));
+  if (del.length) { const { error } = await sb.from("blocks").delete().in("id", del.map((b) => b.id)); if (error) return fail(error); S.blocks = S.blocks.filter((b) => !del.includes(b)); }
+  if (!h.at) return;
+  const st = toMin(h.at);
+  if (oldAt && oldAt !== h.at) {
+    const mv = mine.filter((b) => ds.includes(b.dow) && b.start_min === toMin(oldAt));
+    if (mv.length) { const { error } = await sb.from("blocks").update({ start_min: st }).in("id", mv.map((b) => b.id)); if (!error) mv.forEach((b) => (b.start_min = st)); }
+  }
+  const add = ds.filter((d) => !mine.some((b) => b.dow === d)).map((d) => ({ challenge_id: S.ch.id, habit_id: h.id, title: "", dow: d, start_min: Math.min(st, 1440 - habitDur(h)), dur: habitDur(h) }));
+  if (!add.length) return;
+  const { data, error } = await sb.from("blocks").insert(add).select();
+  if (error) return fail(error);
+  data.forEach((r) => upsertBy(S.blocks, r));
+}
+async function putBlock(b, patch) {
+  const old = { dow: b.dow, start_min: b.start_min };
+  Object.assign(b, patch); render();
+  const { error } = await sb.from("blocks").update(patch).eq("id", b.id);
+  if (error) { Object.assign(b, old); render(); return fail(error); }
+  const h = habOfB(b);
+  if (h && patch.dow !== undefined && patch.dow !== old.dow) { await ensureDay(h, patch.dow); await dropDay(h, old.dow); render(); }
+}
+async function newHabitBlock(h, dow, start) {
+  const dur = habitDur(h);
+  const { data, error } = await sb.from("blocks").insert({ challenge_id: S.ch.id, habit_id: h.id, title: "", dow, start_min: Math.min(start, 1440 - dur), dur }).select().single();
+  if (error) return fail(error);
+  upsertBy(S.blocks, data); await ensureDay(h, dow); render();
+}
+
+/* ---- arrastrar: de la bandeja a la semana, o mover un ladrillo ---- */
+var dg = null;
+function slotAt(x, y) {
+  const c = document.elementsFromPoint(x, y).find((n) => n.matches?.(".col[data-dow]"));
+  if (!c) return null;
+  const r = c.getBoundingClientRect(), h0 = Number(c.dataset.h0), slot = Math.max(0, Math.round((y - dg.off - r.top) / SLOT));
+  return { col: c, dow: Number(c.dataset.dow), start: Math.min(h0 * 60 + slot * 30, 1440 - dg.dur) };
+}
+function dragStart() {
+  const el = dg.el, r = el.getBoundingClientRect();
+  dg.on = true; navigator.vibrate?.(15);
+  const b = dg.bid && S.blocks.find((x) => x.id === dg.bid), h = dg.hid && S.habits.find((x) => x.id === dg.hid);
+  dg.dur = b ? b.dur : h ? habitDur(h) : 60;
+  dg.off = b ? Math.min(dg.y - r.top, (dg.dur / 30) * SLOT - 4) : 8;
+  const g = el.cloneNode(true); g.className = "ghost"; g.style.cssText = `--c:${getComputedStyle(el).getPropertyValue("--c")};width:${Math.max(60, r.width)}px;height:${b ? r.height : (dg.dur / 30) * SLOT - 2}px`;
+  document.body.append(g); dg.g = g; el.classList.add("lift");
+  dg.prev = document.createElement("div"); dg.prev.className = "drop";
+}
+function dragMove(x, y) {
+  dg.g.style.transform = `translate(${x - 20}px,${y - dg.off}px)`;
+  const s = slotAt(x, y);
+  if (s) { s.col.append(dg.prev); const h0 = Number(s.col.dataset.h0); dg.prev.style.cssText = `top:${((s.start - h0 * 60) / 30) * SLOT}px;height:${(dg.dur / 30) * SLOT - 2}px`; dg.prev.textContent = hm(s.start); }
+  else dg.prev.remove();
+  // Cerca del borde de la pantalla, la semana se desplaza sola.
+  const e = 70, nav = $("#nav").getBoundingClientRect().top;
+  dg.vy = y < e ? -12 : y > nav - e ? 12 : 0;
+  if (dg.vy && !dg.raf) { const step = () => { if (!dg?.on || !dg.vy) { if (dg) dg.raf = 0; return; } scrollBy(0, dg.vy); dragMove(dg.lx, dg.ly); dg.raf = requestAnimationFrame(step); }; dg.raf = requestAnimationFrame(step); }
+  dg.lx = x; dg.ly = y;
+}
+document.addEventListener("pointerdown", (e) => {
+  if (S.tab !== "sem" || e.button > 0 || dg) return;
+  const el = e.target.closest(".brick[data-hid], .blk.mv[data-bid]"), cell = !el && e.target.closest(".wk.mine .col[data-dow]");
+  if (!el && !cell) return;
+  dg = { el, cell, x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, pid: e.pointerId, on: false, hid: el?.dataset.hid, bid: el?.dataset.bid, touch: e.pointerType !== "mouse" };
+  // En el móvil, un ladrillo de la semana se coge manteniéndolo pulsado (así deslizar sigue moviendo la página).
+  if (el && dg.bid && dg.touch) dg.lp = setTimeout(() => { if (dg && !dg.on) { dragStart(); dragMove(dg.lx, dg.ly); } }, 280);
+});
+addEventListener("pointermove", (e) => {
+  if (!dg || e.pointerId !== dg.pid) return;
+  dg.lx = e.clientX; dg.ly = e.clientY;
+  const far = Math.hypot(e.clientX - dg.x, e.clientY - dg.y) > 8;
+  if (!dg.on) {
+    if (!far) return;
+    if (!dg.el || (dg.bid && dg.touch)) { clearTimeout(dg.lp); dg = null; return; } // era un desplazamiento
+    dragStart();
+  }
+  e.preventDefault(); dragMove(e.clientX, e.clientY);
+}, { passive: false });
+addEventListener("touchmove", (e) => { if (dg?.on) e.preventDefault(); }, { passive: false });
+addEventListener("pointercancel", (e) => { if (dg && e.pointerId === dg.pid && !dg.on) { clearTimeout(dg.lp); dg = null; } });
+addEventListener("pointerup", async (e) => {
+  if (!dg || e.pointerId !== dg.pid) return;
+  const d = dg; clearTimeout(d.lp);
+  if (!d.on) {
+    dg = null;
+    if (d.bid) { const b = S.blocks.find((x) => x.id === d.bid); if (b) blkDialog(b); }
+    else if (d.hid) toast("Arrástralo hasta su día y su hora");
+    else if (d.cell) { const r = d.cell.getBoundingClientRect(), h0 = Number(d.cell.dataset.h0); blkDialog(null, { dow: Number(d.cell.dataset.dow), start: Math.min(h0 * 60 + Math.floor((d.y - r.top) / SLOT) * 30, 1380) }); }
+    return;
+  }
+  const t = slotAt(e.clientX, e.clientY);
+  cancelAnimationFrame(d.raf); d.g.remove(); d.prev.remove(); d.el.classList.remove("lift");
+  dg = null;
+  if (!t) return render();
+  if (d.bid) { const b = S.blocks.find((x) => x.id === d.bid); if (b && (b.dow !== t.dow || b.start_min !== t.start)) return putBlock(b, { dow: t.dow, start_min: t.start }); return render(); }
+  const h = S.habits.find((x) => x.id === d.hid); if (h) newHabitBlock(h, t.dow, t.start);
+});
+document.addEventListener("contextmenu", (e) => { if (S.tab === "sem" && e.target.closest(".blk, .brick")) e.preventDefault(); });
+
+/* ---- diálogo de ladrillo: clases, trabajo… o la hora de un hábito ---- */
+function blkDialog(b, pre = {}) {
+  const d = $("#dlg"), h = b && habOfB(b), dow0 = b ? b.dow : pre.dow ?? dowOf(today()), st0 = b ? b.start_min : pre.start ?? 9 * 60, en0 = b ? b.start_min + b.dur : Math.min(1440, st0 + 60);
+  let col = b?.color || COLS[7];
+  d.innerHTML = `<form class="form" id="bF"><h2 style="margin:0">${b ? (h ? esc(h.name) : "Editar") : "Añadir a la semana"}</h2>
+  ${h ? '<p class="mut" style="margin:0">Hábito. Cambia aquí su día y su hora.</p>' : `<label>Qué es<input id="bT" required maxlength="40" value="${esc(b?.title || "")}" placeholder="Clases, trabajo, comida…" list="bSug"></label><datalist id="bSug">${["Clases", "Trabajo", "Estudiar", "Comida", "Gimnasio", "Transporte", "Familia", "Dormir"].map((x) => `<option>${x}</option>`).join("")}</datalist>`}
+  <div><div class="lbl">${b ? "Día" : "Días"}</div><div class="chips dsel" id="bD">${DIAS.map((l, i) => `<button type="button" data-d="${i}" class="${i === dow0 ? "sel" : ""}" aria-label="${DIASL[i]}">${l}</button>`).join("")}</div></div>
+  <div class="row" style="gap:12px"><label style="flex:1">Desde<input id="bS" type="time" step="900" required value="${hm(st0)}"></label><label style="flex:1">Hasta<input id="bE" type="time" step="900" required value="${hm(en0 % 1440)}"></label></div>
+  ${h ? "" : `<div class="chips swatch" id="bC">${COLS.map((c) => `<button type="button" data-c="${c}" class="${c === col ? "sel" : ""}" style="--c:${c}" aria-label="Color"></button>`).join("")}</div>`}
+  <div class="row">${b ? '<button type="button" id="bDel">Quitar</button>' : ""}<span class="sp"></span><button type="button" id="bX">Cancelar</button><button class="p" type="submit">Guardar</button></div></form>`;
+  $("#bD").onclick = (ev) => { const x = ev.target.closest("[data-d]"); if (!x) return; if (b) $("#bD").querySelectorAll(".sel").forEach((y) => y.classList.remove("sel")); x.classList.toggle("sel"); };
+  if ($("#bC")) $("#bC").onclick = (ev) => { const x = ev.target.closest("[data-c]"); if (!x) return; col = x.dataset.c; $("#bC").querySelectorAll("button").forEach((y) => y.classList.toggle("sel", y === x)); };
+  $("#bX").onclick = () => d.close();
+  if (b) $("#bDel").onclick = async () => { const { error } = await sb.from("blocks").delete().eq("id", b.id); if (error) return fail(error); S.blocks = S.blocks.filter((x) => x.id !== b.id); d.close(); render(); };
+  $("#bF").onsubmit = async (ev) => {
+    ev.preventDefault();
+    const ds = [...$("#bD").querySelectorAll(".sel")].map((x) => Number(x.dataset.d));
+    const s = toMin($("#bS").value); let e2 = toMin($("#bE").value); if (e2 === 0) e2 = 1440;
+    if (!ds.length) return toast("Elige un día");
+    if (e2 - s < 15) return toast("La hora de fin tiene que ir después de la de inicio");
+    if (b) {
+      d.close();
+      const patch = { dow: ds[0], start_min: s, dur: e2 - s, ...(h ? {} : { title: $("#bT").value.trim(), color: col }) };
+      return putBlock(b, patch);
+    }
+    const rows = ds.map((dw) => ({ challenge_id: S.ch.id, title: $("#bT").value.trim(), color: col, dow: dw, start_min: s, dur: e2 - s }));
+    const { data, error } = await sb.from("blocks").insert(rows).select(); if (error) return fail(error);
+    data.forEach((r) => upsertBy(S.blocks, r)); d.close(); render();
+  };
+  d.showModal();
+}
+
 /* ================= diálogos ================= */
 function habitDialog(h) {
   const e = h || { kind: "num", unit: "min", target: 30 }, d = $("#dlg");
@@ -581,19 +804,28 @@ function habitDialog(h) {
   <label>Cómo lo mides<select id="hK"><option value="num" ${e.kind !== "check" ? "selected" : ""}>Con una cantidad (min, km, páginas…)</option><option value="check" ${e.kind === "check" ? "selected" : ""}>Hecho / no hecho</option></select></label>
   <div class="grid2" id="hNum" style="gap:12px"><label>Meta diaria<input id="hT" type="number" step="any" min="0" value="${esc(e.target ?? "")}"></label><label>Unidad<input id="hU" list="units" value="${esc(e.unit || "")}"></label></div>
   <datalist id="units"><option>min</option><option>km</option><option>páginas</option><option>horas</option><option>veces</option><option>litros</option><option>pasos</option></datalist>
+  ${S.daysOK ? `<div><div class="lbl">Qué días</div><div class="chips dsel" id="hD">${DIAS.map((l, i) => `<button type="button" data-d="${i}" class="${!daysOf(e) || daysOf(e).includes(i) ? "sel" : ""}" aria-label="${DIASL[i]}">${l}</button>`).join("")}</div></div>
+  <label>Hora (opcional)<input id="hA" type="time" step="900" value="${esc(e.at || "")}"></label>` : ""}
   <label>Por qué (opcional)<input id="hW" maxlength="80" value="${esc(e.why || "")}" placeholder="Para recordártelo cuando cueste"></label>
   <div class="row">${h ? '<button type="button" id="hDel">Quitar</button>' : ""}<span class="sp"></span><button type="button" id="hX">Cancelar</button><button class="p" type="submit">Guardar</button></div></form>`;
   const sync = () => $("#hNum").classList.toggle("hide", $("#hK").value === "check"); sync(); $("#hK").onchange = sync;
+  if ($("#hD")) $("#hD").onclick = (ev) => { const x = ev.target.closest("[data-d]"); if (x) x.classList.toggle("sel"); };
   $("#hX").onclick = () => d.close();
-  if (h) $("#hDel").onclick = async () => { const { error } = await sb.from("habits").update({ archived: true }).eq("id", h.id); if (error) return fail(error); h.archived = true; d.close(); render(); toast("Hábito quitado (su historial se conserva)"); };
+  if (h) $("#hDel").onclick = async () => { const { error } = await sb.from("habits").update({ archived: true }).eq("id", h.id); if (error) return fail(error); h.archived = true; if (S.planOK) { await sb.from("blocks").delete().eq("habit_id", h.id); S.blocks = S.blocks.filter((b) => b.habit_id !== h.id); } d.close(); render(); toast("Hábito quitado (su historial se conserva)"); };
   $("#hF").onsubmit = async (ev) => {
     ev.preventDefault();
     const row = { name: $("#hN").value.trim(), kind: $("#hK").value, target: Number($("#hT").value) || 1, unit: $("#hK").value === "check" ? "" : $("#hU").value.trim(), why: $("#hW").value.trim() };
     if (!row.name) return;
+    if (S.daysOK) {
+      const ds = [...$("#hD").querySelectorAll(".sel")].map((x) => Number(x.dataset.d));
+      if (!ds.length) return toast("Elige al menos un día");
+      row.days = ds.length === 7 ? null : ds; row.at = $("#hA").value || null;
+    }
+    const oldAt = h?.at || null;
     const q = h ? sb.from("habits").update(row).eq("id", h.id).select().single()
       : sb.from("habits").insert({ ...row, challenge_id: S.ch.id, from_date: S.ch.start_date > today() ? S.ch.start_date : today(), sort: habitsOf(S.user.id).length }).select().single();
     const { data, error } = await q; if (error) return fail(error);
-    upsertBy(S.habits, data); d.close(); render();
+    upsertBy(S.habits, data); d.close(); await syncHabitBlocks(data, oldAt); render();
   };
   d.showModal();
 }
@@ -654,6 +886,9 @@ document.addEventListener("click", async (e) => {
   if (a === "proof") proofDialog();
   if (a === "newh") habitDialog();
   if (a === "edith" && h) habitDialog(h);
+  if (a === "semwho") { S.semWho = b.dataset.w === "p" ? partnerId() : null; render(); }
+  if (a === "semp") { S.semWho = partnerId(); S.tab = "sem"; history.replaceState(null, "", "#sem"); render(); scrollTo(0, 0); }
+  if (a === "newblk") blkDialog(null, {});
   if (a === "seen") { await markSeen(); render(); }
   if (a === "toqueok") { try { localStorage.setItem("toqueVisto", b.dataset.ts); } catch {} render(); }
   if (a === "rxmore") emojiDialog(b.dataset.mid);
