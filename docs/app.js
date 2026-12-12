@@ -26,8 +26,8 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catc
 
 const S = {
   user: null, ch: null, members: [], profiles: {}, habits: [], logs: {}, msgs: [], reports: [], urls: {},
-  reacts: [], reactOK: false, pick: null, stick: true,
-  tab: ["hoy", "duo", "chat", "prog", "hab"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "hoy",
+  reacts: [], reactOK: false, pick: null, stick: true, lb: null, fresh: null,
+  tab: ["hoy", "duo", "chat", "mural", "prog", "hab"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "hoy",
   date: today(), ready: false, authMode: "signup",
 };
 
@@ -53,7 +53,7 @@ function streak(id) {
   return { cur, best };
 }
 const myMember = () => S.members.find((m) => m.user_id === S.user.id);
-const unread = () => { const seen = myMember()?.seen_at || "1970"; return S.msgs.filter((m) => m.sender !== S.user.id && m.created_at > seen); };
+const unread = () => { const seen = myMember()?.seen_at || "1970"; return S.msgs.filter((m) => m.sender !== S.user.id && m.kind !== "pin" && m.created_at > seen); };
 
 /* ================= utilidades ================= */
 let toastT;
@@ -67,19 +67,20 @@ async function loadAll() {
   if (error) return fail(error, "cargar");
   if (!mem.length) { S.ch = null; S.ready = true; render(); return; }
   const cid = mem[0].challenge_id;
-  const [c, ms, hs, ls, msgs, reps] = await Promise.all([
+  const [c, ms, hs, ls, msgs, reps, pins] = await Promise.all([
     sb.from("challenges").select("*").eq("id", cid).single(),
     sb.from("members").select("*").eq("challenge_id", cid),
     sb.from("habits").select("*").eq("challenge_id", cid),
     sb.from("logs").select("*").eq("challenge_id", cid),
-    sb.from("messages").select("*").eq("challenge_id", cid).order("created_at", { ascending: false }).limit(400),
+    sb.from("messages").select("*").eq("challenge_id", cid).neq("kind", "pin").order("created_at", { ascending: false }).limit(400),
     sb.from("reports").select("*").eq("challenge_id", cid).order("created_at"),
+    sb.from("messages").select("*").eq("challenge_id", cid).eq("kind", "pin").order("created_at"),
   ]);
   const err = [c, ms, hs, ls, msgs, reps].find((r) => r.error);
   if (err) return fail(err.error, "cargar");
   S.ch = c.data; S.members = ms.data; S.habits = hs.data; S.reports = reps.data;
   S.logs = Object.fromEntries(ls.data.map((l) => [l.owner + "_" + l.day, l]));
-  S.msgs = msgs.data.reverse();
+  S.msgs = [...msgs.data.reverse(), ...pins.data].sort((a, b) => a.created_at.localeCompare(b.created_at));
   // Reacciones aparte: si la tabla aún no existe, la app sigue funcionando sin ellas.
   const rx = await sb.from("reactions").select("*").eq("challenge_id", cid);
   S.reactOK = !rx.error; S.reacts = rx.data || [];
@@ -101,7 +102,8 @@ function subscribe(cid) {
   chan = sb.channel("reto-" + cid)
     .on("postgres_changes", { event: "*", schema: "public", table: "habits", filter: f }, (p) => { if (p.new?.id) upsertBy(S.habits, p.new); render(); })
     .on("postgres_changes", { event: "*", schema: "public", table: "logs", filter: f }, (p) => { if (p.new?.owner) { const k = p.new.owner + "_" + p.new.day; if (p.new.owner !== S.user.id || !pendingWrites[k]) S.logs[k] = p.new; } render(); })
-    .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages", filter: f }, (p) => { upsertBy(S.msgs, p.new); S.msgs.sort((a, b) => a.created_at.localeCompare(b.created_at)); render(); signMedia(); })
+    .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages", filter: f }, (p) => { upsertBy(S.msgs, p.new); S.msgs.sort((a, b) => a.created_at.localeCompare(b.created_at)); if (p.new.kind === "pin" && p.new.sender !== S.user.id) { S.fresh = p.new.id; setTimeout(() => { if (S.fresh === p.new.id) S.fresh = null; }, 4000); } render(); signMedia(); })
+    .on("postgres_changes", { event: "DELETE", schema: "public", table: "messages" }, (p) => { const n = S.msgs.length; S.msgs = S.msgs.filter((m) => m.id !== p.old?.id); if (S.msgs.length !== n) render(); })
     .on("postgres_changes", { event: "INSERT", schema: "public", table: "reports", filter: f }, (p) => { upsertBy(S.reports, p.new); render(); })
     .on("postgres_changes", { event: "*", schema: "public", table: "members", filter: f }, async (p) => { if (p.new?.user_id) upsertBy(S.members, p.new, "user_id"); await loadProfiles(); render(); })
     .on("postgres_changes", { event: "UPDATE", schema: "public", table: "challenges", filter: `id=eq.${cid}` }, (p) => { S.ch = p.new; render(); })
@@ -270,10 +272,11 @@ const ICON = {
   hoy: '<path d="M5 12l5 5L20 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>',
   duo: '<circle cx="8" cy="9" r="3.2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="16.5" cy="9" r="3.2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M2.5 19c.8-3 3-4.5 5.5-4.5s4.7 1.5 5.5 4.5M11 19c.8-3 3-4.5 5.5-4.5S21 16 21.7 19" fill="none" stroke="currentColor" stroke-width="2"/>',
   chat: '<path d="M4 5h16v11H9l-5 4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>',
+  mural: '<rect x="3" y="5" width="18" height="15" rx="1.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="5" r="2.2" fill="currentColor"/><path d="M7 15l3-3 2.5 2.5L15 12l2 3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>',
   prog: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>',
   hab: '<circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
 };
-const TABS = [["hoy", "Hoy"], ["duo", "Compañero"], ["chat", "Chat"], ["prog", "Progreso"], ["hab", "Ajustes"]];
+const TABS = [["hoy", "Hoy"], ["duo", "Compañero"], ["chat", "Chat"], ["mural", "Mural"], ["prog", "Progreso"], ["hab", "Ajustes"]];
 
 function ring(p, size = 56) {
   const r = size / 2 - 6, c = 2 * Math.PI * r, h = size / 2;
@@ -357,6 +360,59 @@ function vDuo() {
   if (proofs.length) h += `<h2>Sus últimas pruebas</h2><div class="grid2">${proofs.map((m) => `<div class="card">${media(m)}<div class="mut">${m.habit && m.kind === "proof" ? esc(m.habit) + " · " : ""}${esc(fmtT(m.created_at))}</div></div>`).join("")}</div>`;
   return h;
 }
+/* ---- mural de corcho ---- */
+const hashN = (s) => { let h = 0; for (const ch of String(s)) h = (h * 31 + ch.charCodeAt(0)) | 0; return Math.abs(h); };
+const PINC = ["#e3342f", "#2f6fe3", "#f2b31b", "#2fae5d", "#ffffff", "#8e44ad"];
+function polaroid(m) {
+  const h = hashN(m.id), r = [-5, 3, -2, 4, -3.5, 2, -1, 5][h % 8], url = S.urls[m.media_path], who = m.sender === S.user.id;
+  const rs = S.reacts.filter((x) => x.message_id === m.id), rx = [...new Set(rs.map((x) => x.emoji))].join("") + (rs.length > 1 ? " " + rs.length : "");
+  const fix = h % 3 === 0 ? '<span class="tape"></span>' : `<span class="tack" style="--c:${PINC[h % PINC.length]}"></span>`;
+  return `<button class="pol ${S.fresh === m.id ? "new" : ""}" style="--r:${r}deg;margin-top:${(h % 3) * 8}px" data-act="pinopen" data-mid="${m.id}" aria-label="${esc(m.body || "Logro")}">${fix}
+    ${url ? `<img class="ph" src="${esc(url)}" alt="">` : '<span class="ph"></span>'}
+    <span class="cap">${esc(m.body)}</span><span class="who" style="background:${who ? "var(--blue)" : "var(--acc)"}">${esc((nameOf(m.sender) || "?")[0])}</span>${rx ? `<span class="prx">${esc(rx)}</span>` : ""}</button>`;
+}
+function vMural() {
+  const pins = S.msgs.filter((m) => m.kind === "pin" && m.media_path), groups = [];
+  for (const m of pins) { const d = ymd(new Date(m.created_at)); const g = groups[groups.length - 1]; if (g && g.d === d) g.items.push(m); else groups.push({ d, items: [m] }); }
+  const body = groups.length ? groups.map((g) => { const n = dayN(g.d); return `<div class="mday"><div class="note">${n >= 1 ? "Día " + n : esc(fmtDay(g.d))}<small>${g.d === today() ? "hoy" : esc(parse(g.d).toLocaleDateString("es-ES", { day: "numeric", month: "short" }))}</small></div></div><div class="mrow">${g.items.map(polaroid).join("")}</div>`; }).join("")
+    : '<div class="mday"><div class="note">Aún vacío<small>cuelga tu primer logro</small></div></div>';
+  return `<div class="board">${body}</div><button class="fab" data-act="pinnew"><span class="tack" style="--c:#fff"></span>Colgar logro</button>`;
+}
+function lightbox() {
+  const el = $("#lb"), m = S.msgs.find((x) => x.id === S.lb);
+  if (!m || S.tab !== "mural") { el.classList.remove("on"); return; }
+  const mine = S.reacts.find((r) => r.message_id === m.id && r.user_id === S.user.id);
+  const rs = S.reacts.filter((r) => r.message_id === m.id);
+  el.querySelector(".big").innerHTML = `${S.urls[m.media_path] ? `<img src="${esc(S.urls[m.media_path])}" alt="">` : ""}<div class="cap">${esc(m.body)}</div>
+    <div class="meta">${esc(m.sender === S.user.id ? "Tú" : nameOf(m.sender))} · día ${dayN(ymd(new Date(m.created_at)))} · ${esc(fmtT(m.created_at))}${rs.length ? " · " + rs.map((r) => esc(r.emoji)).join("") : ""}</div>
+    ${S.reactOK ? `<div class="rxs">${REACTS.map((e) => `<button class="${mine?.emoji === e ? "on" : ""}" data-act="pinreact" data-mid="${m.id}" data-e="${e}" aria-label="Reaccionar ${e}">${e}</button>`).join("")}</div>` : ""}
+    ${m.sender === S.user.id ? `<div style="padding:0 0 12px"><button class="link" data-act="pindel" data-mid="${m.id}">Descolgar</button></div>` : ""}`;
+  el.classList.add("on");
+}
+function pinDialog() {
+  const d = $("#dlg");
+  d.innerHTML = `<form class="form" id="pinF"><h2 style="margin:0">Colgar logro</h2>
+  <label>Foto<input type="file" id="pinFile" accept="image/*" required></label>
+  <img id="pinPrev" alt="" style="display:none;max-height:220px;object-fit:cover;border-radius:6px">
+  <label>Qué has conseguido<input id="pinT" maxlength="40" required placeholder="Primer 5 km sin parar"></label>
+  <p class="mut" id="pinS" style="margin:0"></p>
+  <div class="row"><span class="sp"></span><button type="button" id="pinX">Cancelar</button><button class="p" type="submit">Colgar</button></div></form>`;
+  $("#pinFile").onchange = () => { const f = $("#pinFile").files[0], im = $("#pinPrev"); if (f) { im.src = URL.createObjectURL(f); im.style.display = "block"; } };
+  $("#pinX").onclick = () => d.close();
+  $("#pinF").onsubmit = async (ev) => {
+    ev.preventDefault(); const f = $("#pinFile").files[0], t = $("#pinT").value.trim(); if (!f || !t) return;
+    ev.submitter && (ev.submitter.disabled = true); $("#pinS").textContent = "Subiendo…";
+    const r = await upload(f); if (!r) { $("#pinS").textContent = "No se pudo subir."; ev.submitter && (ev.submitter.disabled = false); return; }
+    const { data, error } = await sb.from("messages").insert({ challenge_id: S.ch.id, body: t, kind: "pin", ...r }).select().single();
+    if (error) { ev.submitter && (ev.submitter.disabled = false); $("#pinS").textContent = /check|constraint/i.test(error.message) ? "Falta activar el mural en Supabase (README, paso del mural)." : "No se pudo colgar: " + error.message; return; }
+    d.close(); upsertBy(S.msgs, data); S.fresh = data.id; setTimeout(() => { if (S.fresh === data.id) S.fresh = null; }, 4000); await signMedia(); render();
+    setTimeout(() => document.querySelector(`.pol[data-mid="${data.id}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 50);
+    sb.functions.invoke("notify", { body: { message_id: data.id } }).catch(() => {});
+    toast("Logro colgado 📌");
+  };
+  d.showModal();
+}
+
 function reactRow(m) {
   if (!S.reactOK) return "";
   const rs = S.reacts.filter((r) => r.message_id === m.id), me = S.user.id;
@@ -365,7 +421,8 @@ function reactRow(m) {
   return bar + (groups ? `<div class="rx">${groups}</div>` : "");
 }
 function vChat() {
-  return `<div class="msgs">${S.msgs.length ? S.msgs.map((m) => {
+  const list = S.msgs.filter((m) => m.kind !== "pin");
+  return `<div class="msgs">${list.length ? list.map((m) => {
     const me = m.sender === S.user.id, side = m.kind === "done" ? "c" : me ? "r" : "l", g = gifUrl(m);
     const bub = m.kind === "done"
       ? `<div class="m done" data-mid="${m.id}"><b>${esc(me ? "Tú" : nameOf(m.sender))}</b>: ${esc(m.body)}<div class="t">${esc(fmtT(m.created_at))}</div></div>`
@@ -458,7 +515,8 @@ function render() {
   if (!S.ready) { v.innerHTML = '<p class="mut" style="margin-top:20px">Cargando…</p>'; return; }
   if (!S.ch) { v.innerHTML = vStart(); return; }
   nav();
-  v.innerHTML = { hoy: vHoy, duo: vDuo, chat: vChat, prog: vProg, hab: vHab }[S.tab]();
+  v.innerHTML = { hoy: vHoy, duo: vDuo, chat: vChat, mural: vMural, prog: vProg, hab: vHab }[S.tab]();
+  lightbox();
   if (S.tab === "chat") { if (S.stick) toBottom(); markSeen(); }
 }
 document.addEventListener("focusout", () => setTimeout(() => { if (pending) render(); }, 0));
@@ -512,7 +570,7 @@ function proofDialog() {
 /* ================= eventos ================= */
 document.addEventListener("click", async (e) => {
   const tb = e.target.closest("[data-tab]");
-  if (tb) { S.tab = tb.dataset.tab; S.stick = true; S.pick = null; history.replaceState(null, "", "#" + S.tab); pending = false; document.activeElement?.blur?.(); render(); if (S.tab !== "chat") scrollTo(0, 0); return; }
+  if (tb) { S.tab = tb.dataset.tab; S.stick = true; S.pick = null; S.lb = null; history.replaceState(null, "", "#" + S.tab); pending = false; document.activeElement?.blur?.(); render(); if (S.tab !== "chat") scrollTo(0, 0); return; }
   const b = e.target.closest("[data-act]");
   if (!b && S.tab === "chat" && S.reactOK) {
     // Tocar un mensaje abre las reacciones; tocar fuera las cierra.
@@ -534,6 +592,10 @@ document.addEventListener("click", async (e) => {
   if (a === "edith" && h) habitDialog(h);
   if (a === "seen") { await markSeen(); render(); }
   if (a === "react") react(b.dataset.mid, b.dataset.e);
+  if (a === "pinnew") pinDialog();
+  if (a === "pinopen") { S.lb = b.dataset.mid; S.fresh = null; lightbox(); }
+  if (a === "pinreact") await react(b.dataset.mid, b.dataset.e);
+  if (a === "pindel" && confirm("¿Descolgar este logro?")) { const id = b.dataset.mid; const { error } = await sb.from("messages").delete().eq("id", id); if (error) return fail(error, "descolgar"); S.msgs = S.msgs.filter((m) => m.id !== id); S.lb = null; render(); }
   if (a === "nudge") { await send(b.dataset.t, { kind: "nudge" }); toast("Toque enviado 👊"); }
   if (a === "nudgec") { const v = $("#nudgeIn").value.trim(); if (v) { $("#nudgeIn").value = ""; await send(v, { kind: "nudge" }); toast("Toque enviado 👊"); } }
   if (a === "push") enablePush();
@@ -576,6 +638,8 @@ $("#send").onclick = () => { const i = $("#msgIn"); const v = i.value; i.value =
 $("#msgIn").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); $("#send").click(); } };
 $("#attach").onclick = () => $("#file").click();
 $("#gifBtn").onclick = () => gifDialog();
+$("#lb").addEventListener("click", (e) => { if (e.target.id === "lb" || e.target.closest("#lbX")) { S.lb = null; lightbox(); } });
+addEventListener("keydown", (e) => { if (e.key === "Escape" && S.lb) { S.lb = null; lightbox(); } });
 async function sendFile(f) { if (!f) return; toast("Subiendo…"); const r = await upload(f); if (r) { const t = $("#msgIn").value; $("#msgIn").value = ""; send(t, r); } }
 $("#file").onchange = $("#gifFile").onchange = (e) => { const f = e.target.files[0]; e.target.value = ""; sendFile(f); };
 // Pegar una imagen o GIF en la caja de texto también lo envía.

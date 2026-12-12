@@ -64,8 +64,9 @@ Deno.serve(async (req) => {
     m.kind === "nudge" ? { title: `👊 ${name} te ha dado un toque`, body: text } :
     m.kind === "proof" ? { title: `📷 ${name} ha subido una prueba${m.habit ? " de " + m.habit : ""}`, body: text || media } :
     m.kind === "done"  ? { title: `🔥 ${name} ha completado el día`, body: text || "Te toca." } :
+    m.kind === "pin"   ? { title: `📌 ${name} ha colgado un logro`, body: text || "Míralo en el mural" } :
                          { title: name, body: text || media || "Nuevo mensaje" };
 
-  const sent = await pushTo((others ?? []).map((o) => o.user_id), { ...p, tag: m.kind === "msg" ? "chat" : m.kind, url: m.kind === "msg" ? "./#chat" : "./" });
+  const sent = await pushTo((others ?? []).map((o) => o.user_id), { ...p, tag: m.kind === "msg" ? "chat" : m.kind, url: m.kind === "msg" ? "./#chat" : m.kind === "pin" ? "./#mural" : "./" });
   return json({ sent });
 });

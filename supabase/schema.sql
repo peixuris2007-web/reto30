@@ -62,7 +62,7 @@ create table if not exists public.messages (
   id           uuid primary key default gen_random_uuid(),
   challenge_id uuid not null references public.challenges on delete cascade,
   sender       uuid not null references auth.users on delete cascade default auth.uid(),
-  kind         text not null default 'msg' check (kind in ('msg','nudge','proof','done')),
+  kind         text not null default 'msg' check (kind in ('msg','nudge','proof','done','pin')),
   body         text not null default '',
   habit        text,
   media_path   text,

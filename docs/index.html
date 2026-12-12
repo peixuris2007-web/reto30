@@ -13,7 +13,7 @@
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Anton&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Caveat:wght@500;700&family=Inter:wght@400;500;600;700&family=Permanent+Marker&display=swap" rel="stylesheet">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#ffffff,#0a0d1f);--ink:light-dark(#0e1020,#eef0ff);--mut:light-dark(#5a5f78,#9aa0c4);--card:light-dark(#f2f3fa,#141836);--line:light-dark(#dfe1ee,#262b52);--blue:#1d2fd6;--blue2:light-dark(#1d2fd6,#5566ff);--acc:#ff4d1a;--st:env(safe-area-inset-top);--sb:env(safe-area-inset-bottom)}
 *{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
@@ -48,8 +48,8 @@ header .sub{opacity:.85;font-size:15px}
 .blocks div{flex:1;height:8px;border-radius:4px;background:rgba(255,255,255,.2);overflow:hidden}
 .blocks i{display:block;height:100%;background:var(--acc)}
 .bl{display:flex;justify-content:space-between;font-size:12px;opacity:.8;margin-top:4px}
-nav{position:fixed;bottom:0;left:0;right:0;background:var(--bg);border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(5,1fr);z-index:9;padding-bottom:var(--sb)}
-nav button{background:none;border-radius:0;min-height:62px;font-size:12px;color:var(--mut);display:grid;place-items:center;gap:2px;padding:6px 2px;position:relative}
+nav{position:fixed;bottom:0;left:0;right:0;background:var(--bg);border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(6,minmax(0,1fr));z-index:9;padding-bottom:var(--sb)}
+nav button{background:none;border-radius:0;min-height:62px;font-size:11px;color:var(--mut);display:grid;place-items:center;gap:2px;padding:6px 2px;position:relative}
 nav button svg{width:24px;height:24px}
 nav button.on{color:var(--acc)}
 nav .badge{position:absolute;top:6px;left:55%;background:var(--acc);color:#fff;border-radius:9px;font-size:11px;min-width:18px;padding:0 5px;line-height:18px}
@@ -121,6 +121,37 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
 .stat{font-size:34px}
 .stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 .code{font-family:Anton,sans-serif;font-size:40px;letter-spacing:.12em;color:var(--acc)}
+.board{position:relative;margin:0 -16px;min-height:calc(100vh - 260px);padding:18px 12px 110px;border:12px solid #6b4423;box-shadow:inset 0 0 0 2px #4a2d14,inset 0 6px 18px rgba(0,0,0,.45),inset 0 0 60px rgba(60,30,5,.35);background-color:#c48b52;background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='1.1' numOctaves='3' seed='7' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 .28  0 0 0 0 .16  0 0 0 0 .05  0 0 0 2.4 -.95'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"),url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='g'><feTurbulence type='fractalNoise' baseFrequency='1.6' numOctaves='2' seed='11' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 .97  0 0 0 0 .82  0 0 0 0 .6  0 0 0 3 -2.25'/></filter><rect width='100%' height='100%' filter='url(%23g)'/></svg>"),url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='m'><feTurbulence type='fractalNoise' baseFrequency='.045' numOctaves='2' seed='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 .55  0 0 0 0 .36  0 0 0 0 .17  0 0 0 .9 -.25'/></filter><rect width='100%' height='100%' filter='url(%23m)'/></svg>"),url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='90' height='90'><g fill='%23f1c58f' opacity='.55'><circle cx='12' cy='18' r='1.4'/><circle cx='61' cy='9' r='1'/><circle cx='40' cy='47' r='1.6'/><circle cx='80' cy='70' r='1.1'/><circle cx='22' cy='78' r='1.3'/><circle cx='70' cy='38' r='.9'/></g><g fill='%235a3415' opacity='.5'><circle cx='30' cy='30' r='1.3'/><circle cx='75' cy='22' r='1.7'/><circle cx='52' cy='80' r='1.2'/><circle cx='8' cy='55' r='1'/></g></svg>");background-size:220px 220px,180px 180px,160px 160px,90px 90px}
+.mday{display:flex;justify-content:center;margin:22px 0 8px}
+.mday:first-child{margin-top:6px}
+.note{background:#fff6a8;color:#3a2f00;font-family:"Permanent Marker",cursive;font-size:17px;line-height:1.2;padding:8px 18px 6px;transform:rotate(-2deg);box-shadow:0 1px 1px rgba(0,0,0,.25),3px 6px 10px rgba(0,0,0,.3);text-align:left}
+.note small{display:block;font-family:Caveat,cursive;font-size:15px;line-height:1;opacity:.75}
+.mday:nth-of-type(4n+3) .note{transform:rotate(1.5deg);background:#ffd1e0;color:#4a0f24}
+.mrow{display:flex;justify-content:center;align-items:flex-start;gap:8px 6px;flex-wrap:wrap;margin:14px 0}
+.pol{--r:0deg;position:relative;display:block;background:#fbfaf6;padding:6px 6px 0;width:104px;min-height:0;border-radius:0;cursor:zoom-in;transform:rotate(var(--r));box-shadow:0 1px 1px rgba(0,0,0,.25),0 3px 4px rgba(0,0,0,.18),4px 10px 16px rgba(30,12,0,.38);transition:transform .25s ease;text-align:left;font-weight:400;color:#1d1d1d}
+.pol:active{transform:rotate(var(--r)) scale(.97)}
+.pol .ph{display:block;width:100%;aspect-ratio:1;object-fit:cover;background:#2a2a2a}
+.pol .cap{display:block;font-family:Caveat,cursive;font-weight:700;font-size:15px;line-height:1.05;padding:5px 18px 8px 1px;min-height:26px;overflow-wrap:anywhere}
+.pol .who{position:absolute;right:5px;bottom:6px;width:17px;height:17px;border-radius:50%;color:#fff;font:700 9px/17px Inter,sans-serif;text-align:center}
+.pol .prx{position:absolute;left:5px;bottom:-11px;background:#fff;border-radius:999px;padding:0 6px;font-size:12px;line-height:20px;box-shadow:0 2px 4px rgba(0,0,0,.25)}
+.tack{position:absolute;top:-9px;left:50%;width:18px;height:18px;margin-left:-9px;border-radius:50%;z-index:2;background:radial-gradient(circle at 35% 30%,#fff9 0 2px,transparent 3px),radial-gradient(circle at 40% 35%,var(--c) 0 45%,color-mix(in srgb,var(--c),#000 45%) 100%);box-shadow:0 1px 0 rgba(0,0,0,.35),3px 5px 5px rgba(0,0,0,.35)}
+.tape{position:absolute;top:-10px;left:50%;width:60px;height:20px;margin-left:-30px;z-index:2;background:rgba(245,236,200,.72);box-shadow:0 1px 2px rgba(0,0,0,.15);clip-path:polygon(3% 0,97% 4%,100% 50%,96% 100%,2% 96%,0 45%)}
+.pol.new .ph{animation:reveal 3s ease-out forwards}
+@keyframes reveal{0%{filter:brightness(2.4) saturate(0) contrast(.4)}60%{filter:brightness(1.3) saturate(.5)}100%{filter:none}}
+.fab{position:fixed;bottom:calc(78px + var(--sb));left:50%;transform:translateX(-50%);z-index:8;display:flex;align-items:center;gap:8px;border-radius:999px;padding:0 22px;min-height:50px;background:var(--acc);color:#fff;box-shadow:0 6px 18px rgba(0,0,0,.4)}
+.fab .tack{position:static;margin:0}
+.lb{position:fixed;inset:0;z-index:20;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(10,6,2,.8);opacity:0;pointer-events:none;transition:opacity .2s}
+.lb.on{opacity:1;pointer-events:auto}
+.big{background:#fbfaf6;color:#1d1d1d;padding:14px 14px 0;width:min(92vw,400px);max-height:92vh;overflow:auto;transform:rotate(-1.5deg) scale(.85);transition:transform .25s cubic-bezier(.2,1.4,.4,1);box-shadow:0 20px 50px rgba(0,0,0,.6)}
+.lb.on .big{transform:rotate(-1.5deg) scale(1)}
+.big img{display:block;width:100%;max-height:62vh;object-fit:contain;background:#111}
+.big .cap{font-family:Caveat,cursive;font-weight:700;font-size:28px;line-height:1.05;padding:12px 4px 4px}
+.big .meta{font-family:Caveat,cursive;font-size:19px;color:#666;padding:0 4px 10px}
+.big .rxs{display:flex;gap:6px;flex-wrap:wrap;border-top:1px dashed #ddd;padding:10px 0 14px}
+.big .rxs button{border:1px solid #e5e0d6;background:#fff;border-radius:999px;min-width:42px;min-height:40px;padding:0;font-size:19px}
+.big .rxs button.on{border-color:var(--acc);background:#fff1ec}
+.big .link{color:#a33}
+.lbx{position:absolute;top:calc(14px + var(--st));right:14px;width:44px;height:44px;border-radius:50%;padding:0;background:rgba(255,255,255,.15);color:#fff;font-size:22px}
 #toast{position:fixed;left:50%;top:calc(12px + var(--st));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;z-index:99;font-weight:600;max-width:90vw}
 </style>
 </head>
@@ -137,6 +168,7 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
 </div></div>
 <nav id="nav" class="hide"></nav>
 <dialog id="dlg"></dialog>
+<div class="lb" id="lb" role="dialog" aria-label="Logro"><button class="lbx" id="lbX" aria-label="Cerrar">✕</button><div class="big"></div></div>
 <div id="toast" hidden></div>
 <script type="module" src="app.js"></script>
 </body>

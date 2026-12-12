@@ -92,13 +92,25 @@ Cada día a las 21:00 (22:00 en verano), a quien no haya completado sus hábitos
 2. El otro elige **Unirme con un código** y lo escribe.
 3. Cada uno añade sus hábitos en **Ajustes**: hecho/no hecho, o con meta diaria (30 min, 5 km, 20 páginas…).
 
+## 11. Actualizaciones (12 de diciembre)
+
+Para que funcionen las **reacciones con emoji** y el **mural de logros**, pega cada uno de estos archivos en **SQL Editor** → *New query* → **Run** (se pueden ejecutar más de una vez):
+
+1. `supabase/migrations/20261212170000_reactions.sql`
+2. `supabase/migrations/20261212180000_mural.sql`
+
+Después vuelve a publicar la función **`notify`** (Edge Functions → notify → pega `supabase/functions/notify/index.ts` → Deploy) para que avise de los logros y los GIFs.
+
+Opcional: para buscar GIFs en el chat, crea una clave gratis en developers.giphy.com y pégala en `GIPHY_API_KEY` de `docs/config.js`. Sin ella, el botón GIF abre los GIFs del móvil.
+
 ---
 
 ## Qué hace la app
 
 - **Hoy:** marcas hábitos, sumas minutos/km/páginas con + y −, anotas cómo ha ido el día y subes pruebas (foto o vídeo). Puedes rellenar días anteriores con ‹.
 - **Compañero:** sus hábitos de hoy, lo que se saltó ayer y botones para **darle un toque** (le llega una notificación).
-- **Chat:** mensajes, fotos y vídeos. Al completar el día entero sale un aviso automático *"🔥 Enric ha completado el día"*.
+- **Mural:** un tablón de corcho donde colgáis vuestros logros como polaroids, del día 1 al último. Tocas una foto y se ve en grande.
+- **Chat:** mensajes, fotos, vídeos, GIFs y reacciones con emoji. Al completar el día entero sale un aviso automático *"🔥 Enric ha completado el día"*.
 - **Progreso:** días perfectos, % de cumplimiento, mejor racha, mapa de los 30 días y gráficas de cada métrica.
 - **Informes con Claude (gratis):** *Copiar datos* → lo pegas en Claude (app o claude.ai) → copias la respuesta y la guardas. Quedan todos guardados para ver cómo mejoráis.
 - Número de mensajes sin leer en el icono de la app.
@@ -108,7 +120,6 @@ Cada día a las 21:00 (22:00 en verano), a quien no haya completado sus hábitos
 - Supabase Free: 500 MB de base de datos y **1 GB de fotos/vídeos** (la app comprime las fotos; los vídeos, mejor cortos). Máximo 50 MB por archivo.
 - Si el proyecto pasa **7 días sin usarse**, Supabase lo pausa. Mientras hagáis el reto no pasa; si ocurre, se reactiva con un clic en el panel.
 - En iPhone las notificaciones solo funcionan con la app **añadida a la pantalla de inicio**.
-- No hay widget: eso solo es posible en una app nativa.
 
 ## Si algo falla
 
