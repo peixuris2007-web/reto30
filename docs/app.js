@@ -55,7 +55,7 @@ function streak(id) {
   return { cur, best };
 }
 const myMember = () => S.members.find((m) => m.user_id === S.user.id);
-const unread = () => { const seen = myMember()?.seen_at || "1970"; return S.msgs.filter((m) => m.sender !== S.user.id && m.kind !== "pin" && m.created_at > seen); };
+const unread = () => { const seen = myMember()?.seen_at || "1970"; return S.msgs.filter((m) => m.sender !== S.user.id && m.kind !== "pin" && m.kind !== "nudge" && m.created_at > seen); };
 
 /* ================= utilidades ================= */
 let toastT;
@@ -189,7 +189,13 @@ async function gifSearch(q) {
 }
 function gifDialog() {
   const d = $("#dlg");
-  if (!GIPHY_KEY) { $("#gifFile").click(); return; }
+  if (!GIPHY_KEY) {
+    d.innerHTML = `<div class="form"><div class="row"><h2 style="margin:0" class="sp">GIFs</h2><button type="button" id="gX" aria-label="Cerrar">✕</button></div>
+    <p class="mut" style="margin:0">El buscador de GIFs aún no está activado. Mientras tanto puedes enviar un GIF guardado en el móvil.</p>
+    <button type="button" class="p" id="gF">Elegir un GIF del móvil</button></div>`;
+    $("#gX").onclick = () => d.close(); $("#gF").onclick = () => { d.close(); $("#gifFile").click(); };
+    d.showModal(); return;
+  }
   d.innerHTML = `<div class="form"><div class="row"><h2 style="margin:0" class="sp">GIFs</h2><button type="button" id="gX" aria-label="Cerrar">✕</button></div>
   <input id="gQ" type="search" placeholder="Buscar GIF…" enterkeyhint="search" autocomplete="off">
   <div class="gifs" id="gR"><p class="mut">Cargando…</p></div>
@@ -303,11 +309,18 @@ function nav() {
   document.title = (u ? `(${u}) ` : "") + "Reto 30";
   if ("setAppBadge" in navigator) (u ? navigator.setAppBadge(u) : navigator.clearAppBadge()).catch(() => {});
 }
+// Los toques no salen en el chat: llegan como notificación y, con la app abierta, como aviso arriba.
+// La primera vez se fija desde lo último leído; luego solo lo mueve el botón «Vale» (abrir el chat no lo toca).
+const toqueVisto = () => {
+  let t; try { t = localStorage.getItem("toqueVisto"); } catch {}
+  if (!t && myMember()) { t = myMember().seen_at || myMember().joined_at || "1970"; try { localStorage.setItem("toqueVisto", t); } catch {} }
+  return t || "1970";
+};
 function banner() {
-  const nudges = unread().filter((m) => m.kind === "nudge");
-  if (!nudges.length || S.tab === "chat") return "";
+  const nudges = S.msgs.filter((m) => m.kind === "nudge" && m.sender !== S.user.id && m.created_at > toqueVisto());
+  if (!nudges.length) return "";
   const m = nudges[nudges.length - 1];
-  return `<div class="banner"><div class="sp"><b>${esc(nameOf(m.sender))} te ha dado un toque</b><br>${esc(m.body)}</div><button data-act="seen">Vale</button></div>`;
+  return `<div class="banner"><div class="sp"><b>${esc(nameOf(m.sender))} te ha dado un toque</b><br>${esc(m.body)}</div><button data-act="toqueok" data-ts="${esc(m.created_at)}">Vale</button></div>`;
 }
 let pushHint = null;
 function habitRow(id, date, h, mine) {
@@ -416,15 +429,36 @@ function pinDialog() {
   d.showModal();
 }
 
+const EMOJIS = [
+  ["Caras", "😀😃😄😁😆😅🤣😂🙂😉😊😇🥰😍🤩😘😋😛😜🤪😝🤗🤭🤫🤔🤨😐😑😶😏😒🙄😬😌😔😪😴😷🤒🤕🤢🤮🥵🥶🥴😵🤯🤠🥳😎🤓🧐😕😟🙁😮😯😲😳🥺😦😨😰😥😢😭😱😖😣😞😓😩😫🥱😤😡😠🤬😈💀💩🤡👻👽🤖🙈🙉🙊"],
+  ["Gestos", "👍👎👊✊🤛🤜👏🙌🤲🤝🙏✌️🤞🤟🤘👌🤌🤏👈👉👆👇☝️✋🖐️👋🤙💪🫡🫶👀🧠"],
+  ["Corazones", "❤️🧡💛💚💙💜🖤🤍🤎💔❣️💕💞💓💗💖💘💝"],
+  ["Deporte", "🏃🚶🏋️🤸🧘🚴🏊⛹️🤾⚽🏀🏈🎾🏐🥊🥋🏆🥇🥈🥉🏅🎯⏱️👟"],
+  ["Comida", "🍎🍌🍓🍉🥑🥦🥕🍗🥩🍳🥚🍞🍕🍔🍟🌮🍣🍝🥗🍫🍩🍪🍰☕🍵🥤💧🍺🍷"],
+  ["Otros", "🔥✨⭐🌟💥💯✅❌❗❓💤💦🎉🎊🎁📈📉🌞🌙⚡🌈🚀💎"],
+];
+const graphemes = (t) => (window.Intl?.Segmenter ? [...new Intl.Segmenter().segment(t)].map((x) => x.segment) : Array.from(t));
+function emojiDialog(mid) {
+  const d = $("#dlg"); S.pick = null; render();
+  d.innerHTML = `<div class="form"><div class="row"><h2 style="margin:0" class="sp">Reaccionar</h2><button type="button" id="eX" aria-label="Cerrar">✕</button></div>
+  <div class="emojis" id="eL">${EMOJIS.map(([t, l]) => `<h3>${t}</h3><div>${graphemes(l).map((e) => `<button type="button" data-e="${e}">${e}</button>`).join("")}</div>`).join("")}</div>
+  <div class="row"><input id="eIn" placeholder="Otro emoji…" autocomplete="off" style="flex:1"><button type="button" class="p" id="eOk">Usar</button></div></div>`;
+  const pick = (e) => { e = (e || "").trim(); if (!e) return; d.close(); react(mid, graphemes(e)[0]); };
+  $("#eL").onclick = (e) => { const b = e.target.closest("[data-e]"); if (b) pick(b.dataset.e); };
+  $("#eOk").onclick = () => pick($("#eIn").value);
+  $("#eIn").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); pick($("#eIn").value); } };
+  $("#eX").onclick = () => d.close();
+  d.showModal();
+}
 function reactRow(m) {
   if (!S.reactOK) return "";
   const rs = S.reacts.filter((r) => r.message_id === m.id), me = S.user.id;
   const groups = [...new Set(rs.map((r) => r.emoji))].map((e) => { const who = rs.filter((r) => r.emoji === e); return `<button class="${who.some((r) => r.user_id === me) ? "on" : ""}" data-act="react" data-mid="${m.id}" data-e="${esc(e)}" title="${esc(who.map((r) => (r.user_id === me ? "Tú" : nameOf(r.user_id))).join(", "))}">${esc(e)}${who.length > 1 ? " " + who.length : ""}</button>`; }).join("");
-  const bar = S.pick === m.id ? `<div class="rxbar">${REACTS.map((e) => `<button data-act="react" data-mid="${m.id}" data-e="${e}" aria-label="Reaccionar ${e}">${e}</button>`).join("")}</div>` : "";
+  const bar = S.pick === m.id ? `<div class="rxbar">${REACTS.map((e) => `<button data-act="react" data-mid="${m.id}" data-e="${e}" aria-label="Reaccionar ${e}">${e}</button>`).join("")}<button class="more" data-act="rxmore" data-mid="${m.id}" aria-label="Más emojis">+</button></div>` : "";
   return bar + (groups ? `<div class="rx">${groups}</div>` : "");
 }
 function vChat() {
-  const list = S.msgs.filter((m) => m.kind !== "pin");
+  const list = S.msgs.filter((m) => m.kind !== "pin" && m.kind !== "nudge");
   return `<div class="msgs">${list.length ? list.map((m) => {
     const me = m.sender === S.user.id, side = m.kind === "done" ? "c" : me ? "r" : "l", g = gifUrl(m);
     const bub = m.kind === "done"
@@ -577,15 +611,36 @@ function proofDialog() {
 }
 
 /* ================= eventos ================= */
+// Mantener pulsado un mensaje del chat abre la fila de reacciones.
+let lp = null, lpDone = false;
+function openReacts(mid) {
+  lpDone = true;
+  if (!S.reactOK) return toast("Las reacciones aún no están activadas en el servidor.");
+  navigator.vibrate?.(12); S.pick = mid; render();
+}
+document.addEventListener("pointerdown", (e) => {
+  const mb = S.tab === "chat" && e.target.closest(".m[data-mid]");
+  if (lp) { clearTimeout(lp.t); lp = null; }
+  if (!mb || e.target.closest("video,a,button") || (e.pointerType === "mouse" && e.button !== 0)) return;
+  lpDone = false;
+  lp = { x: e.clientX, y: e.clientY, t: setTimeout(() => { lp = null; openReacts(mb.dataset.mid); }, 450) };
+});
+document.addEventListener("pointermove", (e) => { if (lp && Math.hypot(e.clientX - lp.x, e.clientY - lp.y) > 10) { clearTimeout(lp.t); lp = null; } });
+for (const ev of ["pointerup", "pointercancel"]) document.addEventListener(ev, () => { if (lp) { clearTimeout(lp.t); lp = null; } }, { passive: true });
+document.addEventListener("contextmenu", (e) => {
+  const mb = S.tab === "chat" && e.target.closest(".m[data-mid]");
+  if (!mb) return;
+  e.preventDefault();
+  if (S.pick !== mb.dataset.mid) openReacts(mb.dataset.mid);
+});
 document.addEventListener("click", async (e) => {
   const tb = e.target.closest("[data-tab]");
   if (tb) { await closeLb(); S.tab = tb.dataset.tab; S.stick = true; S.pick = null; history.replaceState(null, "", "#" + S.tab); pending = false; document.activeElement?.blur?.(); render(); if (S.tab !== "chat") scrollTo(0, 0); return; }
   const b = e.target.closest("[data-act]");
-  if (!b && S.tab === "chat" && S.reactOK) {
-    // Tocar un mensaje abre las reacciones; tocar fuera las cierra.
-    const mb = e.target.closest(".m[data-mid]");
-    const id = mb && !e.target.closest("video,a") ? mb.dataset.mid : null;
-    if (id !== S.pick && (id || S.pick)) { S.pick = id; render(); }
+  if (!b && S.tab === "chat") {
+    // Después de una pulsación larga el dedo suelta y llega un clic: no cierra la barra recién abierta.
+    if (lpDone) { lpDone = false; return; }
+    if (S.pick && !e.target.closest(".rxbar")) { S.pick = null; render(); }
     return;
   }
   if (!b) return;
@@ -600,6 +655,8 @@ document.addEventListener("click", async (e) => {
   if (a === "newh") habitDialog();
   if (a === "edith" && h) habitDialog(h);
   if (a === "seen") { await markSeen(); render(); }
+  if (a === "toqueok") { try { localStorage.setItem("toqueVisto", b.dataset.ts); } catch {} render(); }
+  if (a === "rxmore") emojiDialog(b.dataset.mid);
   if (a === "react") react(b.dataset.mid, b.dataset.e);
   if (a === "pinnew") pinDialog();
   if (a === "pinopen") { S.lb = b.dataset.mid; S.fresh = null; history.pushState({ lb: 1 }, ""); lightbox(); }
