@@ -198,9 +198,9 @@ async function react(mid, emoji) {
 
 /* ---- GIFs (buscador de GIPHY si hay clave; si no, un GIF del móvil) ---- */
 const gifUrl = (m) => (m.media_type === "gif" && /^https:\/\/[^\s"'<>]+$/.test(m.body || "") ? m.body : "");
-async function gifSearch(q) {
+async function gifSearch(q, offset = 0) {
   const ep = q ? `search?q=${encodeURIComponent(q)}&lang=es` : "trending?";
-  const r = await fetch(`https://api.giphy.com/v1/gifs/${ep}&api_key=${encodeURIComponent(GIPHY_KEY)}&limit=24&rating=pg-13`);
+  const r = await fetch(`https://api.giphy.com/v1/gifs/${ep}&api_key=${encodeURIComponent(GIPHY_KEY)}&limit=24&offset=${offset}&rating=pg-13`);
   if (!r.ok) throw new Error("GIPHY " + r.status);
   return (await r.json()).data.map((g) => ({ prev: g.images.fixed_width_small?.url || g.images.fixed_width.url, url: g.images.downsized?.url || g.images.fixed_height.url, alt: g.title || "GIF" }));
 }
@@ -217,14 +217,28 @@ function gifDialog() {
   <input id="gQ" type="search" placeholder="Buscar GIF…" enterkeyhint="search" autocomplete="off">
   <div class="gifs" id="gR"><p class="mut">Cargando…</p></div>
   <div class="row"><button type="button" class="link" id="gF">Elegir un GIF del móvil</button><span class="sp"></span><span class="mut" style="font-size:12px">Powered by GIPHY</span></div></div>`;
-  let t, seq = 0;
+  // Al bajar hasta el final se cargan 24 más (cada tanda es una llamada a GIPHY).
+  let t, seq = 0, q0 = "", off = 0, busy = false, end = false, seen = new Set();
+  const cell = (g) => `<button type="button" class="gif" data-u="${esc(g.url)}"><img src="${esc(g.prev)}" alt="${esc(g.alt)}" loading="lazy"></button>`;
   const run = async (q) => {
-    const my = ++seq;
+    const my = ++seq; q0 = q; off = 0; end = false; seen = new Set(); busy = true;
     try {
-      const res = await gifSearch(q); if (my !== seq) return;
-      $("#gR").innerHTML = res.length ? res.map((g) => `<button type="button" class="gif" data-u="${esc(g.url)}"><img src="${esc(g.prev)}" alt="${esc(g.alt)}" loading="lazy"></button>`).join("") : '<p class="mut">Nada. Prueba con otra palabra.</p>';
+      const res = (await gifSearch(q)).filter((g) => !seen.has(g.url) && seen.add(g.url)); if (my !== seq) return;
+      off = 24; end = res.length < 20; $("#gR").scrollTop = 0;
+      $("#gR").innerHTML = res.length ? res.map(cell).join("") : '<p class="mut">Nada. Prueba con otra palabra.</p>';
     } catch (e) { if (my === seq) $("#gR").innerHTML = `<p class="mut">No se pudieron cargar los GIFs (${esc(e.message)}).</p>`; }
+    finally { if (my === seq) busy = false; }
   };
+  const more = async () => {
+    if (busy || end || off >= 480) return;
+    const my = seq; busy = true;
+    try {
+      const res = (await gifSearch(q0, off)).filter((g) => !seen.has(g.url) && seen.add(g.url)); if (my !== seq) return;
+      off += 24; if (!res.length) end = true;
+      $("#gR").insertAdjacentHTML("beforeend", res.map(cell).join(""));
+    } catch { end = true; } finally { if (my === seq) busy = false; }
+  };
+  $("#gR").onscroll = () => { const g = $("#gR"); if (g.scrollTop + g.clientHeight > g.scrollHeight - 200) more(); };
   $("#gQ").oninput = () => { clearTimeout(t); t = setTimeout(() => run($("#gQ").value.trim()), 350); };
   $("#gR").onclick = (e) => { const g = e.target.closest(".gif"); if (!g) return; d.close(); send(g.dataset.u, { media_type: "gif" }); };
   $("#gX").onclick = () => d.close();
