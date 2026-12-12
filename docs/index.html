@@ -81,13 +81,29 @@ nav .badge{position:absolute;top:6px;left:55%;background:var(--acc);color:#fff;b
 .bars i{flex:1;background:var(--blue2);border-radius:2px 2px 0 0;min-height:2px}
 .bars i.z{background:var(--line)}
 .msgs{display:flex;flex-direction:column;gap:8px;padding:16px 0 8px}
-.m{max-width:82%;padding:9px 13px;border-radius:16px;background:var(--card);align-self:flex-start;overflow-wrap:anywhere}
+.m{max-width:100%;padding:9px 13px;border-radius:16px;background:var(--card);align-self:flex-start;overflow-wrap:anywhere}
 .m.me{align-self:flex-end;background:var(--blue);color:#fff}
 .m.nudge{background:var(--acc);color:#fff}
 .m.done{background:transparent;border:1.5px solid var(--acc);align-self:center;text-align:center}
 .m .t{font-size:12px;opacity:.7;margin-top:2px}
 .m img,.m video,.card img,.card video{display:block;max-width:100%;max-height:360px;border-radius:10px;margin:4px 0;background:var(--line)}
 .m .tag{font-size:12px;font-weight:700;opacity:.9}
+.mw{display:flex;flex-direction:column;align-items:flex-start;max-width:82%;align-self:flex-start}
+.mw.r{align-self:flex-end;align-items:flex-end}
+.mw.c{align-self:center;align-items:center}
+.mw .m{max-width:100%;cursor:pointer;user-select:none;-webkit-user-select:none}
+.m.gifb{background:transparent;padding:0}
+.m.gifb .t{padding:0 4px;color:var(--mut);opacity:1}
+.m img.gifm{max-width:min(260px,100%);margin:0}
+.rx{display:flex;gap:4px;flex-wrap:wrap;margin-top:-6px;padding:0 6px;position:relative}
+.rx button,.rxbar button{min-height:28px;padding:0 8px;border-radius:999px;font-size:15px;font-weight:600;background:var(--bg);border:1.5px solid var(--line)}
+.rx button.on{border-color:var(--acc)}
+.rxbar{display:flex;gap:2px;background:var(--bg);border:1px solid var(--line);border-radius:999px;padding:4px;margin:4px 0;box-shadow:0 4px 16px rgba(0,0,0,.18)}
+.rxbar button{border:0;font-size:22px;min-height:40px;min-width:40px;padding:0}
+.gifs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;max-height:50vh;overflow:auto}
+.gifs .gif{padding:0;min-height:0;border-radius:10px;overflow:hidden;background:var(--line);aspect-ratio:1}
+.gifs .gif img{width:100%;height:100%;object-fit:cover;display:block}
+.gifs p{grid-column:1/-1;margin:0}
 .compose{position:fixed;left:0;right:0;bottom:calc(62px + var(--sb));background:var(--bg);border-top:1px solid var(--line);padding:8px 0;z-index:8}
 .compose .wrap{display:flex;gap:8px}
 .compose button{flex:none}
@@ -113,9 +129,11 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
 <main class="wrap" id="view"></main>
 <div class="compose hide" id="compose"><div class="wrap">
   <button id="attach" aria-label="Adjuntar foto o vídeo">📎</button>
+  <button id="gifBtn" aria-label="Enviar un GIF" style="font-weight:800;font-size:13px;padding:0 10px">GIF</button>
   <input id="msgIn" placeholder="Escribe algo…" autocomplete="off" enterkeyhint="send">
   <button class="p" id="send">Enviar</button>
   <input type="file" id="file" accept="image/*,video/*" class="hide">
+  <input type="file" id="gifFile" accept="image/gif" class="hide">
 </div></div>
 <nav id="nav" class="hide"></nav>
 <dialog id="dlg"></dialog>

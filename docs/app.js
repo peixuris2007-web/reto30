@@ -1,5 +1,8 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
-import { SUPABASE_URL, SUPABASE_ANON_KEY, VAPID_PUBLIC_KEY } from "./config.js";
+import * as CFG from "./config.js";
+const { SUPABASE_URL, SUPABASE_ANON_KEY, VAPID_PUBLIC_KEY } = CFG;
+const GIPHY_KEY = CFG.GIPHY_API_KEY || "";
+const REACTS = ["👍", "❤️", "😂", "🔥", "💪", "😮"];
 
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -23,6 +26,7 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catc
 
 const S = {
   user: null, ch: null, members: [], profiles: {}, habits: [], logs: {}, msgs: [], reports: [], urls: {},
+  reacts: [], reactOK: false, pick: null, stick: true,
   tab: ["hoy", "duo", "chat", "prog", "hab"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "hoy",
   date: today(), ready: false, authMode: "signup",
 };
@@ -76,6 +80,9 @@ async function loadAll() {
   S.ch = c.data; S.members = ms.data; S.habits = hs.data; S.reports = reps.data;
   S.logs = Object.fromEntries(ls.data.map((l) => [l.owner + "_" + l.day, l]));
   S.msgs = msgs.data.reverse();
+  // Reacciones aparte: si la tabla aún no existe, la app sigue funcionando sin ellas.
+  const rx = await sb.from("reactions").select("*").eq("challenge_id", cid);
+  S.reactOK = !rx.error; S.reacts = rx.data || [];
   await loadProfiles();
   S.ready = true;
   if (!chan || chan.cid !== cid) subscribe(cid);
@@ -98,8 +105,14 @@ function subscribe(cid) {
     .on("postgres_changes", { event: "INSERT", schema: "public", table: "reports", filter: f }, (p) => { upsertBy(S.reports, p.new); render(); })
     .on("postgres_changes", { event: "*", schema: "public", table: "members", filter: f }, async (p) => { if (p.new?.user_id) upsertBy(S.members, p.new, "user_id"); await loadProfiles(); render(); })
     .on("postgres_changes", { event: "UPDATE", schema: "public", table: "challenges", filter: `id=eq.${cid}` }, (p) => { S.ch = p.new; render(); })
-    .on("postgres_changes", { event: "UPDATE", schema: "public", table: "profiles" }, (p) => { if (S.profiles[p.new.id]) S.profiles[p.new.id] = p.new; render(); })
-    .subscribe();
+    .on("postgres_changes", { event: "UPDATE", schema: "public", table: "profiles" }, (p) => { if (S.profiles[p.new.id]) S.profiles[p.new.id] = p.new; render(); });
+  if (S.reactOK) {
+    chan.on("postgres_changes", { event: "INSERT", schema: "public", table: "reactions", filter: f }, (p) => { setReact(p.new); render(); })
+      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "reactions", filter: f }, (p) => { setReact(p.new); render(); })
+      // Los borrados no se pueden filtrar: llegan con el id y se quita si está en la lista.
+      .on("postgres_changes", { event: "DELETE", schema: "public", table: "reactions" }, (p) => { const n = S.reacts.length; S.reacts = S.reacts.filter((r) => r.id !== p.old?.id); if (S.reacts.length !== n) render(); });
+  }
+  chan.subscribe();
   chan.cid = cid;
 }
 // Al volver a la app (iOS corta la conexión en segundo plano) recargamos todo.
@@ -135,10 +148,60 @@ function saveDay(date, patch) {
 async function send(body, extra = {}) {
   body = (body || "").trim();
   if (!body && !extra.media_path) return;
+  S.stick = true;
   const { data, error } = await sb.from("messages").insert({ challenge_id: S.ch.id, body, kind: "msg", ...extra }).select().single();
   if (error) return fail(error, "enviar");
   upsertBy(S.msgs, data); render(); signMedia();
   sb.functions.invoke("notify", { body: { message_id: data.id } }).catch(() => {});
+}
+
+/* ---- reacciones (una por persona y mensaje, como en WhatsApp) ---- */
+function setReact(r) { S.reacts = S.reacts.filter((x) => x.id !== r.id && !(x.message_id === r.message_id && x.user_id === r.user_id)); S.reacts.push(r); }
+async function react(mid, emoji) {
+  const me = S.user.id, mine = S.reacts.find((r) => r.message_id === mid && r.user_id === me);
+  S.pick = null;
+  if (mine && mine.emoji === emoji) {
+    S.reacts = S.reacts.filter((r) => r !== mine); render();
+    const { error } = await sb.from("reactions").delete().eq("id", mine.id);
+    if (error) { S.reacts.push(mine); render(); fail(error, "quitar la reacción"); }
+    return;
+  }
+  const tmp = { id: "tmp-" + mid, challenge_id: S.ch.id, message_id: mid, user_id: me, emoji };
+  setReact(tmp); render();
+  const { data, error } = await sb.from("reactions").upsert({ challenge_id: S.ch.id, message_id: mid, user_id: me, emoji }, { onConflict: "message_id,user_id" }).select().single();
+  S.reacts = S.reacts.filter((r) => r !== tmp);
+  if (error) { if (mine) setReact(mine); render(); return fail(error, "reaccionar"); }
+  setReact(data); render();
+}
+
+/* ---- GIFs (buscador de GIPHY si hay clave; si no, un GIF del móvil) ---- */
+const gifUrl = (m) => (m.media_type === "gif" && /^https:\/\/[^\s"'<>]+$/.test(m.body || "") ? m.body : "");
+async function gifSearch(q) {
+  const ep = q ? `search?q=${encodeURIComponent(q)}&lang=es` : "trending?";
+  const r = await fetch(`https://api.giphy.com/v1/gifs/${ep}&api_key=${encodeURIComponent(GIPHY_KEY)}&limit=24&rating=pg-13`);
+  if (!r.ok) throw new Error("GIPHY " + r.status);
+  return (await r.json()).data.map((g) => ({ prev: g.images.fixed_width_small?.url || g.images.fixed_width.url, url: g.images.downsized?.url || g.images.fixed_height.url, alt: g.title || "GIF" }));
+}
+function gifDialog() {
+  const d = $("#dlg");
+  if (!GIPHY_KEY) { $("#gifFile").click(); return; }
+  d.innerHTML = `<div class="form"><div class="row"><h2 style="margin:0" class="sp">GIFs</h2><button type="button" id="gX" aria-label="Cerrar">✕</button></div>
+  <input id="gQ" type="search" placeholder="Buscar GIF…" enterkeyhint="search" autocomplete="off">
+  <div class="gifs" id="gR"><p class="mut">Cargando…</p></div>
+  <div class="row"><button type="button" class="link" id="gF">Elegir un GIF del móvil</button><span class="sp"></span><span class="mut" style="font-size:12px">Powered by GIPHY</span></div></div>`;
+  let t, seq = 0;
+  const run = async (q) => {
+    const my = ++seq;
+    try {
+      const res = await gifSearch(q); if (my !== seq) return;
+      $("#gR").innerHTML = res.length ? res.map((g) => `<button type="button" class="gif" data-u="${esc(g.url)}"><img src="${esc(g.prev)}" alt="${esc(g.alt)}" loading="lazy"></button>`).join("") : '<p class="mut">Nada. Prueba con otra palabra.</p>';
+    } catch (e) { if (my === seq) $("#gR").innerHTML = `<p class="mut">No se pudieron cargar los GIFs (${esc(e.message)}).</p>`; }
+  };
+  $("#gQ").oninput = () => { clearTimeout(t); t = setTimeout(() => run($("#gQ").value.trim()), 350); };
+  $("#gR").onclick = (e) => { const g = e.target.closest(".gif"); if (!g) return; d.close(); send(g.dataset.u, { media_type: "gif" }); };
+  $("#gX").onclick = () => d.close();
+  $("#gF").onclick = () => { d.close(); $("#gifFile").click(); };
+  d.showModal(); run("");
 }
 
 async function compress(file) {
@@ -271,6 +334,8 @@ function vHoy() {
   return h;
 }
 function media(m) {
+  const g = gifUrl(m);
+  if (g) return `<img class="gifm" src="${esc(g)}" alt="GIF">`;
   if (!m.media_path) return "";
   const url = S.urls[m.media_path];
   if (!url) return `<div class="mut">Cargando ${m.media_type?.startsWith("video") ? "vídeo" : "foto"}…</div>`;
@@ -292,11 +357,20 @@ function vDuo() {
   if (proofs.length) h += `<h2>Sus últimas pruebas</h2><div class="grid2">${proofs.map((m) => `<div class="card">${media(m)}<div class="mut">${m.habit && m.kind === "proof" ? esc(m.habit) + " · " : ""}${esc(fmtT(m.created_at))}</div></div>`).join("")}</div>`;
   return h;
 }
+function reactRow(m) {
+  if (!S.reactOK) return "";
+  const rs = S.reacts.filter((r) => r.message_id === m.id), me = S.user.id;
+  const groups = [...new Set(rs.map((r) => r.emoji))].map((e) => { const who = rs.filter((r) => r.emoji === e); return `<button class="${who.some((r) => r.user_id === me) ? "on" : ""}" data-act="react" data-mid="${m.id}" data-e="${esc(e)}" title="${esc(who.map((r) => (r.user_id === me ? "Tú" : nameOf(r.user_id))).join(", "))}">${esc(e)}${who.length > 1 ? " " + who.length : ""}</button>`; }).join("");
+  const bar = S.pick === m.id ? `<div class="rxbar">${REACTS.map((e) => `<button data-act="react" data-mid="${m.id}" data-e="${e}" aria-label="Reaccionar ${e}">${e}</button>`).join("")}</div>` : "";
+  return bar + (groups ? `<div class="rx">${groups}</div>` : "");
+}
 function vChat() {
   return `<div class="msgs">${S.msgs.length ? S.msgs.map((m) => {
-    const me = m.sender === S.user.id;
-    if (m.kind === "done") return `<div class="m done"><b>${esc(me ? "Tú" : nameOf(m.sender))}</b>: ${esc(m.body)}<div class="t">${esc(fmtT(m.created_at))}</div></div>`;
-    return `<div class="m ${me ? "me" : ""} ${m.kind === "nudge" ? "nudge" : ""}">${m.kind === "nudge" ? `<div class="tag">👊 Toque${me ? "" : " de " + esc(nameOf(m.sender))}</div>` : ""}${m.kind === "proof" ? `<div class="tag">Prueba${m.habit ? " · " + esc(m.habit) : ""}</div>` : ""}${media(m)}${m.body ? `<div>${esc(m.body)}</div>` : ""}<div class="t">${me ? "" : esc(nameOf(m.sender)) + " · "}${esc(fmtT(m.created_at))}</div></div>`;
+    const me = m.sender === S.user.id, side = m.kind === "done" ? "c" : me ? "r" : "l", g = gifUrl(m);
+    const bub = m.kind === "done"
+      ? `<div class="m done" data-mid="${m.id}"><b>${esc(me ? "Tú" : nameOf(m.sender))}</b>: ${esc(m.body)}<div class="t">${esc(fmtT(m.created_at))}</div></div>`
+      : `<div class="m ${me ? "me" : ""} ${m.kind === "nudge" ? "nudge" : ""} ${g ? "gifb" : ""}" data-mid="${m.id}">${m.kind === "nudge" ? `<div class="tag">👊 Toque${me ? "" : " de " + esc(nameOf(m.sender))}</div>` : ""}${m.kind === "proof" ? `<div class="tag">Prueba${m.habit ? " · " + esc(m.habit) : ""}</div>` : ""}${media(m)}${m.body && !g ? `<div>${esc(m.body)}</div>` : ""}<div class="t">${me ? "" : esc(nameOf(m.sender)) + " · "}${esc(fmtT(m.created_at))}</div></div>`;
+    return `<div class="mw ${side}">${bub}${reactRow(m)}</div>`;
   }).join("") : '<p class="mut">Aún no hay mensajes. Rompe el hielo.</p>'}</div><div class="chatpad"></div>`;
 }
 function claudePrompt(from) {
@@ -385,9 +459,18 @@ function render() {
   if (!S.ch) { v.innerHTML = vStart(); return; }
   nav();
   v.innerHTML = { hoy: vHoy, duo: vDuo, chat: vChat, prog: vProg, hab: vHab }[S.tab]();
-  if (S.tab === "chat") { scrollTo(0, document.body.scrollHeight); markSeen(); }
+  if (S.tab === "chat") { if (S.stick) toBottom(); markSeen(); }
 }
 document.addEventListener("focusout", () => setTimeout(() => { if (pending) render(); }, 0));
+
+/* ---- el chat se abre abajo, en el último mensaje ---- */
+const atBottom = () => innerHeight + scrollY >= document.documentElement.scrollHeight - 150;
+function toBottom() { scrollTo(0, document.documentElement.scrollHeight); requestAnimationFrame(() => scrollTo(0, document.documentElement.scrollHeight)); }
+addEventListener("scroll", () => { if (S.tab === "chat") S.stick = atBottom(); }, { passive: true });
+// Las fotos, GIFs y vídeos cargan después y empujan el contenido: si estabas abajo, sigues abajo.
+const onMediaLoad = (e) => { if (S.tab === "chat" && S.stick && e.target.closest?.(".msgs")) toBottom(); };
+document.addEventListener("load", onMediaLoad, true);
+document.addEventListener("loadedmetadata", onMediaLoad, true);
 
 /* ================= diálogos ================= */
 function habitDialog(h) {
@@ -429,8 +512,16 @@ function proofDialog() {
 /* ================= eventos ================= */
 document.addEventListener("click", async (e) => {
   const tb = e.target.closest("[data-tab]");
-  if (tb) { S.tab = tb.dataset.tab; history.replaceState(null, "", "#" + S.tab); pending = false; document.activeElement?.blur?.(); render(); if (S.tab !== "chat") scrollTo(0, 0); return; }
-  const b = e.target.closest("[data-act]"); if (!b) return;
+  if (tb) { S.tab = tb.dataset.tab; S.stick = true; S.pick = null; history.replaceState(null, "", "#" + S.tab); pending = false; document.activeElement?.blur?.(); render(); if (S.tab !== "chat") scrollTo(0, 0); return; }
+  const b = e.target.closest("[data-act]");
+  if (!b && S.tab === "chat" && S.reactOK) {
+    // Tocar un mensaje abre las reacciones; tocar fuera las cierra.
+    const mb = e.target.closest(".m[data-mid]");
+    const id = mb && !e.target.closest("video,a") ? mb.dataset.mid : null;
+    if (id !== S.pick && (id || S.pick)) { S.pick = id; render(); }
+    return;
+  }
+  if (!b) return;
   const a = b.dataset.act, hid = b.dataset.h, h = S.habits.find((x) => x.id === hid), me = S.user?.id;
   if (a === "tog" && h) saveDay(S.date, { vals: { [hid]: done(me, S.date, h) ? 0 : 1 } });
   if ((a === "inc" || a === "dec") && h) { const st = h.unit === "km" ? 0.5 : h.unit === "min" ? 5 : 1; saveDay(S.date, { vals: { [hid]: Math.max(0, +(val(me, S.date, h) + (a === "inc" ? st : -st)).toFixed(2)) } }); }
@@ -442,6 +533,7 @@ document.addEventListener("click", async (e) => {
   if (a === "newh") habitDialog();
   if (a === "edith" && h) habitDialog(h);
   if (a === "seen") { await markSeen(); render(); }
+  if (a === "react") react(b.dataset.mid, b.dataset.e);
   if (a === "nudge") { await send(b.dataset.t, { kind: "nudge" }); toast("Toque enviado 👊"); }
   if (a === "nudgec") { const v = $("#nudgeIn").value.trim(); if (v) { $("#nudgeIn").value = ""; await send(v, { kind: "nudge" }); toast("Toque enviado 👊"); } }
   if (a === "push") enablePush();
@@ -483,7 +575,11 @@ document.addEventListener("submit", async (e) => {
 $("#send").onclick = () => { const i = $("#msgIn"); const v = i.value; i.value = ""; send(v); i.focus(); };
 $("#msgIn").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); $("#send").click(); } };
 $("#attach").onclick = () => $("#file").click();
-$("#file").onchange = async (e) => { const f = e.target.files[0]; e.target.value = ""; if (!f) return; toast("Subiendo…"); const r = await upload(f); if (r) { const t = $("#msgIn").value; $("#msgIn").value = ""; send(t, r); } };
+$("#gifBtn").onclick = () => gifDialog();
+async function sendFile(f) { if (!f) return; toast("Subiendo…"); const r = await upload(f); if (r) { const t = $("#msgIn").value; $("#msgIn").value = ""; send(t, r); } }
+$("#file").onchange = $("#gifFile").onchange = (e) => { const f = e.target.files[0]; e.target.value = ""; sendFile(f); };
+// Pegar una imagen o GIF en la caja de texto también lo envía.
+$("#msgIn").addEventListener("paste", (e) => { const f = [...(e.clipboardData?.files || [])].find((x) => x.type.startsWith("image/")); if (f) { e.preventDefault(); sendFile(f); } });
 addEventListener("hashchange", () => { const t = location.hash.slice(1); if (TABS.some(([k]) => k === t) && t !== S.tab) { S.tab = t; render(); } });
 
 /* ================= arranque ================= */

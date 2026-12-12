@@ -1,5 +1,5 @@
 // Service worker: funciona sin conexión (la interfaz) y recibe las notificaciones push.
-const CACHE = "reto30-v2";
+const CACHE = "reto30-v3";
 const SHELL = ["./", "./index.html", "./app.js", "./config.js", "./manifest.webmanifest", "./icons/icon-192.png"];
 
 self.addEventListener("install", (e) => {
