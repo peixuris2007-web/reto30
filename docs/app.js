@@ -34,8 +34,10 @@ const S = {
 /* ================= derivados ================= */
 const partnerId = () => S.members.map((m) => m.user_id).find((id) => id !== S.user.id) || null;
 const nameOf = (id) => S.profiles[id]?.name || "Compañero";
+// Un hábito creado antes de empezar el reto cuenta desde el día 1, aunque luego se adelante la fecha de inicio.
+const fromOf = (h) => (S.ch && h.from_date > S.ch.start_date && h.created_at && ymd(new Date(h.created_at)) < h.from_date ? S.ch.start_date : h.from_date);
 const habitsOf = (id, date) => S.habits
-  .filter((h) => h.owner === id && !h.archived && (!date || h.from_date <= date))
+  .filter((h) => h.owner === id && !h.archived && (!date || fromOf(h) <= date))
   .sort((a, b) => a.sort - b.sort || a.created_at.localeCompare(b.created_at));
 const logOf = (id, date) => S.logs[id + "_" + date];
 const val = (id, date, h) => Number(logOf(id, date)?.vals?.[h.id] || 0);
@@ -286,7 +288,7 @@ function ring(p, size = 56) {
 function header() {
   if (!S.user || !S.ch) { $("#hdr").innerHTML = '<div class="wrap"><h1 class="day">Reto 30</h1><div class="sub">30 días. Dos personas. Cero excusas.</div></div>'; return; }
   const n = dayN(), T = total(), B = block(), ids = [S.user.id, partnerId()].filter(Boolean), pre = n < 1, post = n > T;
-  const big = pre ? `Faltan ${1 - n} días` : post ? "Reto completado" : `Día ${n}<small> / ${T}</small>`;
+  const big = pre ? (1 - n === 1 ? "Empieza mañana" : `Faltan ${1 - n} días`) : post ? "Reto completado" : `Día ${n}<small> / ${T}</small>`;
   const nb = Math.ceil(T / B);
   const blocks = Array.from({ length: nb }, (_, i) => { const s = i * B, e = Math.min(T, s + B), f = Math.max(0, Math.min(1, (n - 1 - s) / (e - s))); return `<div><i style="width:${(pre ? 0 : post ? 1 : f) * 100}%"></i></div>`; }).join("");
   const labels = Array.from({ length: nb }, (_, i) => `<span>día ${Math.min(T, (i + 1) * B)}</span>`).join("");
@@ -322,9 +324,9 @@ function vHoy() {
   let h = banner();
   if (pushHint === "off" || pushHint === "ios-browser") h += `<div class="card" style="margin-top:16px"><b>Activa las notificaciones</b><p class="mut" style="margin:4px 0 10px">${pushHint === "ios-browser" ? "En iPhone: botón Compartir → “Añadir a pantalla de inicio”, y abre la app desde el icono." : "Para enterarte de los toques, el chat y los recordatorios."}</p>${pushHint === "off" ? '<button class="b" data-act="push">Activar notificaciones</button>' : ""}</div>`;
   h += `<div class="datenav"><button data-act="prev" ${d > S.ch.start_date ? "" : "disabled"} aria-label="Día anterior">‹</button><h2>${d === today() ? "Hoy" : esc(fmtDay(d))}${dayN(d) >= 1 ? ` · día ${dayN(d)}` : ""}</h2><button data-act="next" ${d < today() ? "" : "disabled"} aria-label="Día siguiente">›</button></div>`;
-  const prox = habitsOf(S.user.id).filter((x) => x.from_date > d);
+  const prox = habitsOf(S.user.id).filter((x) => fromOf(x) > d);
   if (!hs.length && (d < S.ch.start_date || prox.length)) {
-    const ini = d < S.ch.start_date ? S.ch.start_date : prox.map((x) => x.from_date).sort()[0];
+    const ini = d < S.ch.start_date ? S.ch.start_date : prox.map(fromOf).sort()[0];
     const cuando = ini === addD(today(), 1) ? "mañana" : "el " + fmtDay(ini);
     const tit = d < S.ch.start_date ? `El reto empieza ${cuando}` : `Tus hábitos empiezan ${cuando}`;
     const lista = prox.length ? `<p class="mut">Ya tienes ${prox.length === 1 ? "listo 1 hábito" : `listos ${prox.length} hábitos`}: ${prox.map((x) => esc(x.name)).join(", ")}. Aparecerán aquí ese día.</p>` : `<p class="mut">Mientras tanto, prepara tu lista de hábitos.</p>`;
@@ -370,7 +372,7 @@ function polaroid(m) {
   const fix = h % 3 === 0 ? '<span class="tape"></span>' : `<span class="tack" style="--c:${PINC[h % PINC.length]}"></span>`;
   return `<button class="pol ${S.fresh === m.id ? "new" : ""}" style="--r:${r}deg;margin-top:${(h % 3) * 8}px" data-act="pinopen" data-mid="${m.id}" aria-label="${esc(m.body || "Logro")}">${fix}
     ${url ? `<img class="ph" src="${esc(url)}" alt="">` : '<span class="ph"></span>'}
-    <span class="cap">${esc(m.body)}</span><span class="who" style="background:${who ? "var(--blue)" : "var(--acc)"}">${esc((nameOf(m.sender) || "?")[0])}</span>${rx ? `<span class="prx">${esc(rx)}</span>` : ""}</button>`;
+    <span class="cap">${esc(m.body)}</span><span class="who" style="background:${who ? "var(--blue)" : "var(--acc)"}">${esc([...(nameOf(m.sender) || "?")][0])}</span>${rx ? `<span class="prx">${esc(rx)}</span>` : ""}</button>`;
 }
 function vMural() {
   const pins = S.msgs.filter((m) => m.kind === "pin" && m.media_path), groups = [];
@@ -515,10 +517,11 @@ function render() {
   if (!S.user) { v.innerHTML = vAuth(); return; }
   if (!S.ready) { v.innerHTML = '<p class="mut" style="margin-top:20px">Cargando…</p>'; return; }
   if (!S.ch) { v.innerHTML = vStart(); return; }
+  if (S.tab === "chat") markSeen(); // antes de pintar la barra, para que el contador ya salga a 0
   nav();
   v.innerHTML = { hoy: vHoy, duo: vDuo, chat: vChat, mural: vMural, prog: vProg, hab: vHab }[S.tab]();
   lightbox();
-  if (S.tab === "chat") { if (S.stick) toBottom(); markSeen(); }
+  if (S.tab === "chat" && S.stick) toBottom();
 }
 document.addEventListener("focusout", () => setTimeout(() => { if (pending) render(); }, 0));
 
@@ -571,7 +574,7 @@ function proofDialog() {
 /* ================= eventos ================= */
 document.addEventListener("click", async (e) => {
   const tb = e.target.closest("[data-tab]");
-  if (tb) { closeLb(); S.tab = tb.dataset.tab; S.stick = true; S.pick = null; history.replaceState(null, "", "#" + S.tab); pending = false; document.activeElement?.blur?.(); render(); if (S.tab !== "chat") scrollTo(0, 0); return; }
+  if (tb) { await closeLb(); S.tab = tb.dataset.tab; S.stick = true; S.pick = null; history.replaceState(null, "", "#" + S.tab); pending = false; document.activeElement?.blur?.(); render(); if (S.tab !== "chat") scrollTo(0, 0); return; }
   const b = e.target.closest("[data-act]");
   if (!b && S.tab === "chat" && S.reactOK) {
     // Tocar un mensaje abre las reacciones; tocar fuera las cierra.
@@ -596,12 +599,12 @@ document.addEventListener("click", async (e) => {
   if (a === "pinnew") pinDialog();
   if (a === "pinopen") { S.lb = b.dataset.mid; S.fresh = null; history.pushState({ lb: 1 }, ""); lightbox(); }
   if (a === "pinreact") await react(b.dataset.mid, b.dataset.e);
-  if (a === "pindel" && confirm("¿Descolgar este logro?")) { const id = b.dataset.mid; const { error } = await sb.from("messages").delete().eq("id", id); if (error) return fail(error, "descolgar"); S.msgs = S.msgs.filter((m) => m.id !== id); closeLb(); render(); toast("Logro descolgado"); }
+  if (a === "pindel" && confirm("¿Descolgar este logro?")) { const id = b.dataset.mid; const pm = S.msgs.find((m) => m.id === id); const { error } = await sb.from("messages").delete().eq("id", id); if (error) return fail(error, "descolgar"); if (pm?.media_path) sb.storage.from("media").remove([pm.media_path]).catch(() => {}); S.msgs = S.msgs.filter((m) => m.id !== id); closeLb(); render(); toast("Logro descolgado"); }
   if (a === "nudge") { await send(b.dataset.t, { kind: "nudge" }); toast("Toque enviado 👊"); }
   if (a === "nudgec") { const v = $("#nudgeIn").value.trim(); if (v) { $("#nudgeIn").value = ""; await send(v, { kind: "nudge" }); toast("Toque enviado 👊"); } }
   if (a === "push") enablePush();
   if (a === "testpush") { const { data, error } = await sb.functions.invoke("notify", { body: { test: true } }); toast(error ? "La función notify no responde: revisa el README" : data?.sent ? "Enviada: debería llegarte en unos segundos" : "No hay suscripción guardada: vuelve a activarlas"); }
-  if (a === "copycode") { try { await navigator.clipboard.writeText(`Únete a mi reto de 30 días: ${location.origin + location.pathname}\nCódigo: ${S.ch.code}`); toast("Copiado"); } catch { toast("Código: " + S.ch.code); } }
+  if (a === "copycode") { try { await navigator.clipboard.writeText(`Únete a mi reto de ${total()} días: ${location.origin + location.pathname}\nCódigo: ${S.ch.code}`); toast("Copiado"); } catch { toast("Código: " + S.ch.code); } }
   if (a === "copyprompt") { const k = $("#repKind").value, from = k === "7" ? (addD(today(), -6) < S.ch.start_date ? S.ch.start_date : addD(today(), -6)) : S.ch.start_date; try { await navigator.clipboard.writeText(claudePrompt(from)); toast("Copiado. Ahora pégalo en Claude."); } catch { toast("No se pudo copiar"); } }
   if (a === "saverep") { const t = $("#repText").value.trim(); if (!t) return; const k = $("#repKind").value; const { data, error } = await sb.from("reports").insert({ challenge_id: S.ch.id, title: (k === "7" ? "Semana" : "Reto completo") + ` · día ${dayN()}`, body: t }).select().single(); if (error) return fail(error); upsertBy(S.reports, data); $("#repText").value = ""; render(); toast("Informe guardado"); }
   if (a === "saveme") { const n = $("#pName").value.trim(); if (!n) return; const { error } = await sb.from("profiles").upsert({ id: me, name: n, goal: $("#pGoal").value.trim() }); if (error) return fail(error); S.profiles[me] = { ...S.profiles[me], name: n, goal: $("#pGoal").value.trim() }; render(); toast("Guardado"); }
@@ -613,7 +616,7 @@ document.addEventListener("change", (e) => {
   const i = e.target;
   if (i.matches("input[data-h]")) saveDay(S.date, { vals: { [i.dataset.h]: Math.max(0, Number(String(i.value).replace(",", ".")) || 0) } });
 });
-document.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.matches("input[data-h]")) e.target.blur(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.matches("input[data-h]")) { e.target.blur(); setTimeout(() => { if (pending) render(); }, 0); } });
 document.addEventListener("submit", async (e) => {
   const f = e.target; if (!["authF", "createF", "joinF"].includes(f.id)) return;
   e.preventDefault(); const btn = f.querySelector('button[type="submit"]'); btn.disabled = true;
@@ -640,7 +643,12 @@ $("#msgIn").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); $(
 $("#attach").onclick = () => $("#file").click();
 $("#gifBtn").onclick = () => gifDialog();
 // Cerrar la foto ampliada: con la ✕, tocando fuera, con Escape o con el botón atrás del móvil.
-function closeLb() { if (!S.lb) return; S.lb = null; lightbox(); if (history.state?.lb) history.back(); }
+function closeLb() {
+  if (!S.lb) return Promise.resolve();
+  S.lb = null; lightbox();
+  if (!history.state?.lb) return Promise.resolve();
+  return new Promise((ok) => { addEventListener("popstate", () => ok(), { once: true }); history.back(); setTimeout(ok, 400); });
+}
 $("#lb").addEventListener("click", (e) => { if (e.target.id === "lb" || e.target.closest("#lbX")) closeLb(); });
 addEventListener("keydown", (e) => { if (e.key === "Escape") closeLb(); });
 addEventListener("popstate", () => { if (S.lb) { S.lb = null; lightbox(); } });

@@ -49,7 +49,7 @@ header .sub{opacity:.85;font-size:15px}
 .blocks i{display:block;height:100%;background:var(--acc)}
 .bl{display:flex;justify-content:space-between;font-size:12px;opacity:.8;margin-top:4px}
 nav{position:fixed;bottom:0;left:0;right:0;background:var(--bg);border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(6,minmax(0,1fr));z-index:9;padding-bottom:var(--sb)}
-nav button{background:none;border-radius:0;min-height:62px;font-size:11px;color:var(--mut);display:grid;place-items:center;gap:2px;padding:6px 2px;position:relative}
+nav button{background:none;border-radius:0;min-height:62px;font-size:clamp(9px,2.75vw,11px);letter-spacing:-.01em;white-space:nowrap;color:var(--mut);display:grid;place-items:center;gap:2px;padding:6px 2px;position:relative}
 nav button svg{width:24px;height:24px}
 nav button.on{color:var(--acc)}
 nav .badge{position:absolute;top:6px;left:55%;background:var(--acc);color:#fff;border-radius:9px;font-size:11px;min-width:18px;padding:0 5px;line-height:18px}
@@ -107,6 +107,8 @@ nav .badge{position:absolute;top:6px;left:55%;background:var(--acc);color:#fff;b
 .compose{position:fixed;left:0;right:0;bottom:calc(62px + var(--sb));background:var(--bg);border-top:1px solid var(--line);padding:8px 0;z-index:8}
 .compose .wrap{display:flex;gap:8px}
 .compose button{flex:none}
+.compose #msgIn{flex:1;min-width:0}
+@media (max-width:380px){.compose .wrap{gap:6px;padding:0 10px}.compose #attach{padding:0 11px}.compose #gifBtn{padding:0 8px!important}.compose #send{padding:0 12px}}
 .chatpad{height:70px}
 .rep{white-space:pre-wrap}
 .pill{display:inline-block;background:var(--bg);border-radius:999px;padding:2px 10px;font-size:13px;font-weight:600}

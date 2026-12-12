@@ -99,7 +99,10 @@ Para que funcionen las **reacciones con emoji** y el **mural de logros**, pega c
 1. `supabase/migrations/20261212170000_reactions.sql`
 2. `supabase/migrations/20261212180000_mural.sql`
 
-Después vuelve a publicar la función **`notify`** (Edge Functions → notify → pega `supabase/functions/notify/index.ts` → Deploy) para que avise de los logros y los GIFs.
+Después vuelve a publicar las dos funciones (Edge Functions → la función → pega su `index.ts` → Deploy):
+
+- **`notify`** (`supabase/functions/notify/index.ts`): avisa de los logros y los GIFs.
+- **`remind`** (`supabase/functions/remind/index.ts`): los hábitos creados antes de empezar cuentan desde el día 1 aunque se adelante la fecha.
 
 Opcional: para buscar GIFs en el chat, crea una clave gratis en developers.giphy.com y pégala en `GIPHY_API_KEY` de `docs/config.js`. Sin ella, el botón GIF abre los GIFs del móvil.
 

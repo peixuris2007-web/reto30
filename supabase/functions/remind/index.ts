@@ -44,14 +44,17 @@ Deno.serve(async (req) => {
     if (dayN > c.days) continue;
     const [{ data: mem }, { data: hs }, { data: ls }, { data: profs }] = await Promise.all([
       admin.from("members").select("user_id").eq("challenge_id", c.id),
-      admin.from("habits").select("*").eq("challenge_id", c.id).eq("archived", false).lte("from_date", today),
+      admin.from("habits").select("*").eq("challenge_id", c.id).eq("archived", false),
       admin.from("logs").select("*").eq("challenge_id", c.id).eq("day", today),
       admin.from("profiles").select("id,name"),
     ]);
     const nameOf = (id: string) => profs?.find((p) => p.id === id)?.name || "Tu compañero";
 
     for (const m of mem ?? []) {
-      const mine = (hs ?? []).filter((h) => h.owner === m.user_id);
+      // Igual que la app: un hábito creado antes de empezar cuenta desde el día 1.
+      const fromOf = (h: { from_date: string; created_at?: string }) =>
+        h.from_date > c.start_date && h.created_at && new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(new Date(h.created_at)) < h.from_date ? c.start_date : h.from_date;
+      const mine = (hs ?? []).filter((h) => h.owner === m.user_id && fromOf(h) <= today);
       if (!mine.length) continue;
       const v = (ls ?? []).find((l) => l.owner === m.user_id)?.vals ?? {};
       const missing = mine.filter((h) =>
