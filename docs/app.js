@@ -490,10 +490,13 @@ function emojiDialog(mid) {
   d.showModal();
 }
 function reactRow(m) {
-  if (!S.reactOK) return "";
+  // Al mantener pulsado: emojis (si el servidor los tiene) y "Copiar" si el mensaje tiene texto.
+  const txt = m.body && !gifUrl(m) && m.kind !== "done";
+  const copy = txt ? `<button class="cp" data-act="copymsg" data-mid="${m.id}">Copiar</button>` : "";
+  if (!S.reactOK) return S.pick === m.id && copy ? `<div class="rxbar">${copy}</div>` : "";
   const rs = S.reacts.filter((r) => r.message_id === m.id), me = S.user.id;
   const groups = [...new Set(rs.map((r) => r.emoji))].map((e) => { const who = rs.filter((r) => r.emoji === e); return `<button class="${who.some((r) => r.user_id === me) ? "on" : ""}" data-act="react" data-mid="${m.id}" data-e="${esc(e)}" title="${esc(who.map((r) => (r.user_id === me ? "Tú" : nameOf(r.user_id))).join(", "))}">${esc(e)}${who.length > 1 ? " " + who.length : ""}</button>`; }).join("");
-  const bar = S.pick === m.id ? `<div class="rxbar">${REACTS.map((e) => `<button data-act="react" data-mid="${m.id}" data-e="${e}" aria-label="Reaccionar ${e}">${e}</button>`).join("")}<button class="more" data-act="rxmore" data-mid="${m.id}" aria-label="Más emojis">+</button></div>` : "";
+  const bar = S.pick === m.id ? `<div class="rxbar">${REACTS.map((e) => `<button data-act="react" data-mid="${m.id}" data-e="${e}" aria-label="Reaccionar ${e}">${e}</button>`).join("")}<button class="more" data-act="rxmore" data-mid="${m.id}" aria-label="Más emojis">+</button>${copy}</div>` : "";
   return bar + (groups ? `<div class="rx">${groups}</div>` : "");
 }
 function vChat() {
@@ -892,7 +895,8 @@ function proofDialog() {
 let lp = null, lpDone = false;
 function openReacts(mid) {
   lpDone = true;
-  if (!S.reactOK) return toast("Las reacciones aún no están activadas en el servidor.");
+  const m = S.msgs.find((x) => x.id === mid);
+  if (!S.reactOK && !(m?.body && !gifUrl(m))) return toast("Las reacciones aún no están activadas en el servidor.");
   navigator.vibrate?.(12); S.pick = mid; render();
 }
 document.addEventListener("pointerdown", (e) => {
@@ -937,6 +941,12 @@ document.addEventListener("click", async (e) => {
   if (a === "seen") { await markSeen(); render(); }
   if (a === "toqueok") { try { localStorage.setItem("toqueVisto", b.dataset.ts); } catch {} render(); }
   if (a === "rxmore") emojiDialog(b.dataset.mid);
+  if (a === "copymsg") {
+    const t = S.msgs.find((x) => x.id === b.dataset.mid)?.body || ""; S.pick = null; render();
+    try { await navigator.clipboard.writeText(t); }
+    catch { const ta = document.createElement("textarea"); ta.value = t; document.body.append(ta); ta.select(); document.execCommand("copy"); ta.remove(); }
+    toast("Mensaje copiado");
+  }
   if (a === "react") react(b.dataset.mid, b.dataset.e);
   if (a === "pinnew") pinDialog();
   if (a === "pinopen") { S.lb = b.dataset.mid; S.fresh = null; history.pushState({ lb: 1 }, ""); lightbox(); }
