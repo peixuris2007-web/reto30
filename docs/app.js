@@ -76,7 +76,7 @@ async function loadAll() {
     sb.from("reports").select("*").eq("challenge_id", cid).order("created_at"),
     sb.from("messages").select("*").eq("challenge_id", cid).eq("kind", "pin").order("created_at"),
   ]);
-  const err = [c, ms, hs, ls, msgs, reps].find((r) => r.error);
+  const err = [c, ms, hs, ls, msgs, reps, pins].find((r) => r.error);
   if (err) return fail(err.error, "cargar");
   S.ch = c.data; S.members = ms.data; S.habits = hs.data; S.reports = reps.data;
   S.logs = Object.fromEntries(ls.data.map((l) => [l.owner + "_" + l.day, l]));
@@ -162,6 +162,7 @@ function setReact(r) { S.reacts = S.reacts.filter((x) => x.id !== r.id && !(x.me
 async function react(mid, emoji) {
   const me = S.user.id, mine = S.reacts.find((r) => r.message_id === mid && r.user_id === me);
   S.pick = null;
+  if (String(mine?.id).startsWith("tmp-")) return; // aún guardándose
   if (mine && mine.emoji === emoji) {
     S.reacts = S.reacts.filter((r) => r !== mine); render();
     const { error } = await sb.from("reactions").delete().eq("id", mine.id);
@@ -570,7 +571,7 @@ function proofDialog() {
 /* ================= eventos ================= */
 document.addEventListener("click", async (e) => {
   const tb = e.target.closest("[data-tab]");
-  if (tb) { S.tab = tb.dataset.tab; S.stick = true; S.pick = null; S.lb = null; history.replaceState(null, "", "#" + S.tab); pending = false; document.activeElement?.blur?.(); render(); if (S.tab !== "chat") scrollTo(0, 0); return; }
+  if (tb) { closeLb(); S.tab = tb.dataset.tab; S.stick = true; S.pick = null; history.replaceState(null, "", "#" + S.tab); pending = false; document.activeElement?.blur?.(); render(); if (S.tab !== "chat") scrollTo(0, 0); return; }
   const b = e.target.closest("[data-act]");
   if (!b && S.tab === "chat" && S.reactOK) {
     // Tocar un mensaje abre las reacciones; tocar fuera las cierra.
@@ -593,9 +594,9 @@ document.addEventListener("click", async (e) => {
   if (a === "seen") { await markSeen(); render(); }
   if (a === "react") react(b.dataset.mid, b.dataset.e);
   if (a === "pinnew") pinDialog();
-  if (a === "pinopen") { S.lb = b.dataset.mid; S.fresh = null; lightbox(); }
+  if (a === "pinopen") { S.lb = b.dataset.mid; S.fresh = null; history.pushState({ lb: 1 }, ""); lightbox(); }
   if (a === "pinreact") await react(b.dataset.mid, b.dataset.e);
-  if (a === "pindel" && confirm("¿Descolgar este logro?")) { const id = b.dataset.mid; const { error } = await sb.from("messages").delete().eq("id", id); if (error) return fail(error, "descolgar"); S.msgs = S.msgs.filter((m) => m.id !== id); S.lb = null; render(); }
+  if (a === "pindel" && confirm("¿Descolgar este logro?")) { const id = b.dataset.mid; const { error } = await sb.from("messages").delete().eq("id", id); if (error) return fail(error, "descolgar"); S.msgs = S.msgs.filter((m) => m.id !== id); closeLb(); render(); toast("Logro descolgado"); }
   if (a === "nudge") { await send(b.dataset.t, { kind: "nudge" }); toast("Toque enviado 👊"); }
   if (a === "nudgec") { const v = $("#nudgeIn").value.trim(); if (v) { $("#nudgeIn").value = ""; await send(v, { kind: "nudge" }); toast("Toque enviado 👊"); } }
   if (a === "push") enablePush();
@@ -638,8 +639,11 @@ $("#send").onclick = () => { const i = $("#msgIn"); const v = i.value; i.value =
 $("#msgIn").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); $("#send").click(); } };
 $("#attach").onclick = () => $("#file").click();
 $("#gifBtn").onclick = () => gifDialog();
-$("#lb").addEventListener("click", (e) => { if (e.target.id === "lb" || e.target.closest("#lbX")) { S.lb = null; lightbox(); } });
-addEventListener("keydown", (e) => { if (e.key === "Escape" && S.lb) { S.lb = null; lightbox(); } });
+// Cerrar la foto ampliada: con la ✕, tocando fuera, con Escape o con el botón atrás del móvil.
+function closeLb() { if (!S.lb) return; S.lb = null; lightbox(); if (history.state?.lb) history.back(); }
+$("#lb").addEventListener("click", (e) => { if (e.target.id === "lb" || e.target.closest("#lbX")) closeLb(); });
+addEventListener("keydown", (e) => { if (e.key === "Escape") closeLb(); });
+addEventListener("popstate", () => { if (S.lb) { S.lb = null; lightbox(); } });
 async function sendFile(f) { if (!f) return; toast("Subiendo…"); const r = await upload(f); if (r) { const t = $("#msgIn").value; $("#msgIn").value = ""; send(t, r); } }
 $("#file").onchange = $("#gifFile").onchange = (e) => { const f = e.target.files[0]; e.target.value = ""; sendFile(f); };
 // Pegar una imagen o GIF en la caja de texto también lo envía.
