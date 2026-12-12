@@ -186,6 +186,9 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
 .blk.mv{cursor:grab}
 .blk b{display:block;font-size:10px;font-weight:700;overflow-wrap:anywhere}.blk small{font-size:9px;opacity:.85}
 .blk.lift,.brick.lift{opacity:.3}
+.rz{position:absolute;left:0;right:0;bottom:0;height:12px;touch-action:none;cursor:ns-resize;display:grid;place-items:center}
+.rz::after{content:"";width:16px;height:3px;border-radius:2px;background:rgba(255,255,255,.75);box-shadow:0 -4px 0 rgba(255,255,255,.45)}
+.blk.sizing{outline:2px solid var(--ink);z-index:6;overflow:visible}
 .ghost{position:fixed;left:0;top:0;z-index:50;pointer-events:none;background:var(--c);color:#fff;border-radius:6px;padding:3px 6px;font-size:11px;font-weight:700;box-shadow:0 10px 24px rgba(0,0,0,.4);opacity:.95;overflow:hidden;display:block}
 .ghost b{display:block}.ghost small{font-size:9px}
 .drop{position:absolute;left:0;right:0;border:2px dashed var(--acc);border-radius:6px;background:color-mix(in srgb,var(--acc) 15%,transparent);font-size:9px;color:var(--acc);font-weight:700;padding:1px 3px;z-index:3;pointer-events:none}

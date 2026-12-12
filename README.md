@@ -112,7 +112,7 @@ El buscador de GIFs del chat ya lleva su clave gratis de GIPHY (`GIPHY_API_KEY` 
 ## Qué hace la app
 
 - **Hoy:** marcas hábitos, sumas minutos/km/páginas con + y −, anotas cómo ha ido el día y subes pruebas (foto o vídeo). Puedes rellenar días anteriores con ‹.
-- **Semana:** tu semana en ladrillos. Arrastras cada hábito a su día y su hora, y añades lo demás (clases, trabajo…) tocando un hueco o con *+ Otra cosa*. En el móvil, para mover un ladrillo ya puesto, mantenlo pulsado y arrástralo. También puedes ver la semana de tu compañero.
+- **Semana:** tu semana en ladrillos. Arrastras cada hábito a su día y su hora, y añades lo demás (clases, trabajo…) tocando un hueco o con *+ Otra cosa*. En el móvil, para mover un ladrillo ya puesto, mantenlo pulsado y arrástralo. Para cambiar cuánto dura, estira o encoge la rayita de abajo del ladrillo. Al tocarlo puedes **duplicarlo** (por ejemplo, mañana y tarde) o **partirlo en dos**. También puedes ver la semana de tu compañero.
 - **Hábitos con días y hora:** al crear un hábito eliges qué días toca (todos, de lunes a viernes…) y, si quieres, la hora. Los días que no toca no cuentan ni rompen la racha.
 - **Compañero:** sus hábitos de hoy, la lista de todos sus hábitos, lo que se saltó ayer y botones para **darle un toque** (le llega una notificación).
 - **Mural:** un tablón de corcho donde colgáis vuestros logros como polaroids, del día 1 al último. Tocas una foto y se ve en grande.

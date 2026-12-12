@@ -635,7 +635,7 @@ function vSem() {
   const bl = liveBlocks(who), hs = habitsOf(who), td = dowOf(today());
   const h0 = Math.min(6, ...bl.map((b) => Math.floor(b.start_min / 60)));
   const loose = (d) => hs.filter((x) => (!daysOf(x) || daysOf(x).includes(d)) && !bl.some((b) => b.habit_id === x.id && b.dow === d));
-  const col = (d) => lanes(bl.filter((b) => b.dow === d)).map(([b, i, n]) => `<div class="blk ${mine ? "mv" : ""}" data-bid="${b.id}" style="top:${((b.start_min - h0 * 60) / 30) * SLOT}px;height:${(b.dur / 30) * SLOT - 2}px;left:${(i / n) * 100}%;width:calc(${100 / n}% - 2px);--c:${bColor(b)}"><b>${esc(bTitle(b))}</b><small>${hm(b.start_min)}</small></div>`).join("");
+  const col = (d) => lanes(bl.filter((b) => b.dow === d)).map(([b, i, n]) => `<div class="blk ${mine ? "mv" : ""}" data-bid="${b.id}" style="top:${((b.start_min - h0 * 60) / 30) * SLOT}px;height:${(b.dur / 30) * SLOT - 2}px;left:${(i / n) * 100}%;width:calc(${100 / n}% - 2px);--c:${bColor(b)}"><b>${esc(bTitle(b))}</b><small>${hm(b.start_min)}–${hm((b.start_min + b.dur) % 1440)}</small>${mine ? '<span class="rz" aria-hidden="true"></span>' : ""}</div>`).join("");
   h += `<div class="wk ${mine ? "mine" : ""}" style="--slot:${SLOT}px">
   <div class="wr wh"><span></span>${DIAS.map((l, i) => `<b class="${i === td ? "td" : ""}">${l}</b>`).join("")}</div>
   <div class="wr wl"><span>sin<br>hora</span>${DIAS.map((_, d) => `<div>${loose(d).map((x) => `<i style="--c:${hColor(x)}">${esc(x.name)}</i>`).join("")}</div>`).join("")}</div>
@@ -681,7 +681,7 @@ async function syncHabitBlocks(h, oldAt) {
   data.forEach((r) => upsertBy(S.blocks, r));
 }
 async function putBlock(b, patch) {
-  const old = { dow: b.dow, start_min: b.start_min };
+  const old = { dow: b.dow, start_min: b.start_min, dur: b.dur, title: b.title, color: b.color };
   Object.assign(b, patch); render();
   const { error } = await sb.from("blocks").update(patch).eq("id", b.id);
   if (error) { Object.assign(b, old); render(); return fail(error); }
@@ -726,6 +726,13 @@ function dragMove(x, y) {
 }
 document.addEventListener("pointerdown", (e) => {
   if (S.tab !== "sem" || e.button > 0 || dg) return;
+  // Tirador de abajo: alarga o acorta el ladrillo (de 15 en 15 minutos).
+  const rz = e.target.closest(".blk.mv .rz");
+  if (rz) {
+    const el = rz.closest(".blk"), b = S.blocks.find((x) => x.id === el.dataset.bid); if (!b) return;
+    e.preventDefault(); dg = { rz: true, on: true, el, b, y: e.clientY, pid: e.pointerId, dur: b.dur }; el.classList.add("sizing");
+    return;
+  }
   const el = e.target.closest(".brick[data-hid], .blk.mv[data-bid]"), cell = !el && e.target.closest(".wk.mine .col[data-dow]");
   if (!el && !cell) return;
   dg = { el, cell, x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, pid: e.pointerId, on: false, hid: el?.dataset.hid, bid: el?.dataset.bid, touch: e.pointerType !== "mouse" };
@@ -734,6 +741,12 @@ document.addEventListener("pointerdown", (e) => {
 });
 addEventListener("pointermove", (e) => {
   if (!dg || e.pointerId !== dg.pid) return;
+  if (dg.rz) {
+    e.preventDefault();
+    const b = dg.b, dur = Math.max(15, Math.min(1440 - b.start_min, Math.round((b.dur + ((e.clientY - dg.y) / SLOT) * 30) / 15) * 15));
+    if (dur !== dg.dur) { dg.dur = dur; dg.el.style.height = (dur / 30) * SLOT - 2 + "px"; dg.el.querySelector("small").textContent = hm(b.start_min) + "–" + hm((b.start_min + dur) % 1440); }
+    return;
+  }
   dg.lx = e.clientX; dg.ly = e.clientY;
   const far = Math.hypot(e.clientX - dg.x, e.clientY - dg.y) > 8;
   if (!dg.on) {
@@ -744,10 +757,11 @@ addEventListener("pointermove", (e) => {
   e.preventDefault(); dragMove(e.clientX, e.clientY);
 }, { passive: false });
 addEventListener("touchmove", (e) => { if (dg?.on) e.preventDefault(); }, { passive: false });
-addEventListener("pointercancel", (e) => { if (dg && e.pointerId === dg.pid && !dg.on) { clearTimeout(dg.lp); dg = null; } });
+addEventListener("pointercancel", (e) => { if (dg && e.pointerId === dg.pid && (dg.rz || !dg.on)) { clearTimeout(dg.lp); const r = dg.rz; dg = null; if (r) render(); } });
 addEventListener("pointerup", async (e) => {
   if (!dg || e.pointerId !== dg.pid) return;
   const d = dg; clearTimeout(d.lp);
+  if (d.rz) { dg = null; d.el.classList.remove("sizing"); if (d.dur !== d.b.dur) return putBlock(d.b, { dur: d.dur }); return render(); }
   if (!d.on) {
     dg = null;
     if (d.bid) { const b = S.blocks.find((x) => x.id === d.bid); if (b) blkDialog(b); }
@@ -773,10 +787,27 @@ function blkDialog(b, pre = {}) {
   <div><div class="lbl">${b ? "Día" : "Días"}</div><div class="chips dsel" id="bD">${DIAS.map((l, i) => `<button type="button" data-d="${i}" class="${i === dow0 ? "sel" : ""}" aria-label="${DIASL[i]}">${l}</button>`).join("")}</div></div>
   <div class="row" style="gap:12px"><label style="flex:1">Desde<input id="bS" type="time" step="900" required value="${hm(st0)}"></label><label style="flex:1">Hasta<input id="bE" type="time" step="900" required value="${hm(en0 % 1440)}"></label></div>
   ${h ? "" : `<div class="chips swatch" id="bC">${COLS.map((c) => `<button type="button" data-c="${c}" class="${c === col ? "sel" : ""}" style="--c:${c}" aria-label="Color"></button>`).join("")}</div>`}
+  ${b ? '<div class="row"><button type="button" id="bDup" class="b">⧉ Duplicar</button><button type="button" id="bCut">✂ Partir en dos</button></div>' : ""}
   <div class="row">${b ? '<button type="button" id="bDel">Quitar</button>' : ""}<span class="sp"></span><button type="button" id="bX">Cancelar</button><button class="p" type="submit">Guardar</button></div></form>`;
   $("#bD").onclick = (ev) => { const x = ev.target.closest("[data-d]"); if (!x) return; if (b) $("#bD").querySelectorAll(".sel").forEach((y) => y.classList.remove("sel")); x.classList.toggle("sel"); };
   if ($("#bC")) $("#bC").onclick = (ev) => { const x = ev.target.closest("[data-c]"); if (!x) return; col = x.dataset.c; $("#bC").querySelectorAll("button").forEach((y) => y.classList.toggle("sel", y === x)); };
   $("#bX").onclick = () => d.close();
+  if (b) {
+    // Duplicar: una copia el mismo día justo después (o antes si no cabe), para moverla a otra franja.
+    const copy = (start, dur) => ({ challenge_id: S.ch.id, habit_id: b.habit_id || null, title: b.title, color: b.color, dow: b.dow, start_min: start, dur });
+    $("#bDup").onclick = async () => {
+      const st = b.start_min + b.dur + b.dur <= 1440 ? b.start_min + b.dur : Math.max(0, b.start_min - b.dur);
+      const { data, error } = await sb.from("blocks").insert(copy(st, b.dur)).select().single(); if (error) return fail(error);
+      upsertBy(S.blocks, data); d.close(); render(); toast("Duplicado. Arrastra la copia a su hora");
+    };
+    // Partir: dos mitades seguidas; luego cada una se mueve o se estira por su cuenta.
+    $("#bCut").onclick = async () => {
+      if (b.dur < 30) return toast("Es demasiado corto para partirlo");
+      const half = Math.max(15, Math.round(b.dur / 2 / 15) * 15), rest = b.dur - half;
+      const { data, error } = await sb.from("blocks").insert(copy(b.start_min + half, rest)).select().single(); if (error) return fail(error);
+      upsertBy(S.blocks, data); d.close(); await putBlock(b, { dur: half }); toast("Partido en dos");
+    };
+  }
   if (b) $("#bDel").onclick = async () => { const { error } = await sb.from("blocks").delete().eq("id", b.id); if (error) return fail(error); S.blocks = S.blocks.filter((x) => x.id !== b.id); d.close(); render(); };
   $("#bF").onsubmit = async (ev) => {
     ev.preventDefault();
@@ -793,7 +824,7 @@ function blkDialog(b, pre = {}) {
     const { data, error } = await sb.from("blocks").insert(rows).select(); if (error) return fail(error);
     data.forEach((r) => upsertBy(S.blocks, r)); d.close(); render();
   };
-  d.showModal();
+  d.showModal(); if (b) document.activeElement?.blur?.(); // que no parezca elegido el lunes
 }
 
 /* ================= diálogos ================= */
