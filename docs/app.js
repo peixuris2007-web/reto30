@@ -505,7 +505,7 @@ function vChat() {
     const me = m.sender === S.user.id, side = m.kind === "done" ? "c" : me ? "r" : "l", g = gifUrl(m);
     const bub = m.kind === "done"
       ? `<div class="m done" data-mid="${m.id}"><b>${esc(me ? "Tú" : nameOf(m.sender))}</b>: ${esc(m.body)}<div class="t">${esc(fmtT(m.created_at))}</div></div>`
-      : `<div class="m ${me ? "me" : ""} ${m.kind === "nudge" ? "nudge" : ""} ${g ? "gifb" : ""}" data-mid="${m.id}">${m.kind === "nudge" ? `<div class="tag">👊 Toque${me ? "" : " de " + esc(nameOf(m.sender))}</div>` : ""}${m.kind === "proof" ? `<div class="tag">Prueba${m.habit ? " · " + esc(m.habit) : ""}</div>` : ""}${media(m)}${m.body && !g ? `<div>${esc(m.body)}</div>` : ""}<div class="t">${me ? "" : esc(nameOf(m.sender)) + " · "}${esc(fmtT(m.created_at))}</div></div>`;
+      : `<div class="m ${me ? "me" : ""} ${m.kind === "nudge" ? "nudge" : ""} ${g ? "gifb" : ""}" data-mid="${m.id}">${m.kind === "nudge" ? `<div class="tag">👊 Toque${me ? "" : " de " + esc(nameOf(m.sender))}</div>` : ""}${m.kind === "proof" ? `<div class="tag">Prueba${m.habit ? " · " + esc(m.habit) : ""}</div>` : ""}${media(m)}${m.body && !g ? `<div>${esc(m.body)}</div><button class="cpy" data-act="copymsg" data-mid="${m.id}" aria-label="Copiar mensaje" title="Copiar"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg></button>` : ""}<div class="t">${me ? "" : esc(nameOf(m.sender)) + " · "}${esc(fmtT(m.created_at))}</div></div>`;
     return `<div class="mw ${side}">${bub}${reactRow(m)}</div>`;
   }).join("") : '<p class="mut">Aún no hay mensajes. Rompe el hielo.</p>'}</div><div class="chatpad"></div>`;
 }

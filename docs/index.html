@@ -93,7 +93,14 @@ nav .badge{position:absolute;top:6px;left:55%;background:var(--acc);color:#fff;b
 .mw{display:flex;flex-direction:column;align-items:flex-start;max-width:82%;align-self:flex-start}
 .mw.r{align-self:flex-end;align-items:flex-end}
 .mw.c{align-self:center;align-items:center}
-.mw .m{max-width:100%;cursor:pointer;user-select:none;-webkit-user-select:none}
+.mw .m{max-width:100%;position:relative}
+/* En el móvil no se selecciona (se mantiene pulsado para reaccionar o copiar); con ratón, sí. */
+@media (hover:none){.mw .m{user-select:none;-webkit-user-select:none}}
+.m .cpy{display:none}
+@media (hover:hover){.m .cpy{display:grid;place-items:center;position:absolute;top:4px;right:4px;width:26px;height:26px;min-height:0;padding:0;border-radius:7px;background:var(--bg);border:1px solid var(--line);color:var(--ink);opacity:0;transition:opacity .15s}
+.m:hover .cpy,.m .cpy:focus-visible{opacity:.9}.m .cpy:hover{opacity:1}
+.m .cpy svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2}
+.m:has(.cpy){padding-right:34px}}
 .m.gifb{background:transparent;padding:0}
 .m.gifb .t{padding:0 4px;color:var(--mut);opacity:1}
 .m img.gifm{max-width:min(260px,100%);margin:0}
