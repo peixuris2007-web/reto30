@@ -39,16 +39,33 @@ const fromOf = (h) => (S.ch && h.from_date > S.ch.start_date && h.created_at && 
 // Días de la semana: 0 = lunes … 6 = domingo. Un hábito sin días elegidos toca todos los días.
 const DIAS = ["L", "M", "X", "J", "V", "S", "D"], DIASL = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"];
 const dowOf = (s) => (parse(s).getDay() + 6) % 7;
-const daysOf = (h) => (Array.isArray(h.days) && h.days.length && h.days.length < 7 ? h.days.map(Number).sort() : null);
+// «N días por semana» (1-6): el hábito es flexible, sin elegir qué días. Vacío o 7 = todos los días.
+const pwOf = (h) => { const n = Number(h.per_week); return n >= 1 && n <= 6 ? n : null; };
+const daysOf = (h) => (!pwOf(h) && Array.isArray(h.days) && h.days.length && h.days.length < 7 ? h.days.map(Number).sort() : null);
 const sched = (h, d) => { const ds = daysOf(h); return !ds || ds.includes(dowOf(d)); };
-const daysTxt = (h) => { const ds = daysOf(h); if (!ds) return "todos los días"; const k = ds.join(""); return k === "01234" ? "de lunes a viernes" : k === "56" ? "fines de semana" : ds.map((d) => DIASL[d]).join(", "); };
+const daysTxt = (h) => { if (pwOf(h)) return `${pwOf(h)} ${pwOf(h) === 1 ? "día" : "días"} a la semana`; const ds = daysOf(h); if (!ds) return "todos los días"; const k = ds.join(""); return k === "01234" ? "de lunes a viernes" : k === "56" ? "fines de semana" : ds.map((d) => DIASL[d]).join(", "); };
 const habitSum = (h) => (h.kind === "check" ? "Sí / no" : `Meta: ${h.target} ${h.unit}`) + " · " + daysTxt(h) + (h.at ? " · " + h.at : "");
+// Con fecha: solo los hábitos que cuentan ese día (los que tocan y los semanales que ya no se pueden dejar).
 const habitsOf = (id, date) => S.habits
-  .filter((h) => h.owner === id && !h.archived && (!date || (fromOf(h) <= date && sched(h, date))))
+  .filter((h) => h.owner === id && !h.archived && (!date || (fromOf(h) <= date && toca(id, h, date))))
   .sort((a, b) => a.sort - b.sort || a.created_at.localeCompare(b.created_at));
+// Para enseñar en «Hoy»: también los semanales que ese día son opcionales.
+const listOf = (id, date) => habitsOf(id).filter((h) => fromOf(h) <= date && (pwOf(h) || sched(h, date)));
 const logOf = (id, date) => S.logs[id + "_" + date];
 const val = (id, date, h) => Number(logOf(id, date)?.vals?.[h.id] || 0);
 const done = (id, date, h) => (h.kind === "check" ? val(id, date, h) >= 1 : val(id, date, h) >= Number(h.target || 1));
+// Semana de lunes a domingo. Meta = N días (proporcional si la semana está a medias por el inicio o el final del reto).
+// Un día sin hacerlo no cuenta como fallo mientras queden días para llegar; si ya no quedan, cuenta (y si se hace, también).
+function wk(id, h, d) {
+  const n = pwOf(h), ws = addD(d, -dowOf(d)), end = addD(S.ch.start_date, total() - 1);
+  const a = [fromOf(h), S.ch.start_date, ws].sort()[2], b = [end, addD(ws, 6)].sort()[0];
+  const avail = a <= b ? diff(a, b) + 1 : 0, goal = Math.min(avail, Math.ceil((n * avail) / 7));
+  let before = 0;
+  for (let x = a; x < d; x = addD(x, 1)) if (done(id, x, h)) before++;
+  const left = d <= b ? diff(d, b) + 1 : 0, need = goal - before, hoy = done(id, d, h);
+  return { n, goal, hechas: before + (hoy ? 1 : 0), met: need <= 0, counts: need > 0 && (hoy || need >= left) };
+}
+const toca = (id, h, d) => (pwOf(h) ? wk(id, h, d).counts : sched(h, d));
 // Día de descanso: ya tiene hábitos en marcha, pero ninguno toca ese día. No rompe la racha.
 const restDay = (id, d) => !habitsOf(id, d).length && S.habits.some((h) => h.owner === id && !h.archived && fromOf(h) <= d);
 const pct = (id, date) => { const hs = habitsOf(id, date); return hs.length ? hs.filter((h) => done(id, date, h)).length / hs.length : 0; };
@@ -96,7 +113,7 @@ async function loadAll() {
   const rx = await sb.from("reactions").select("*").eq("challenge_id", cid);
   S.reactOK = !rx.error; S.reacts = rx.data || [];
   // La semana y los días de cada hábito necesitan el paso de Supabase; sin él la app sigue igual.
-  const [bl, dk] = await Promise.all([sb.from("blocks").select("*").eq("challenge_id", cid), sb.from("habits").select("days,at").limit(1)]);
+  const [bl, dk] = await Promise.all([sb.from("blocks").select("*").eq("challenge_id", cid), sb.from("habits").select("days,at,per_week").limit(1)]);
   S.planOK = !bl.error; S.blocks = bl.data || []; S.daysOK = !dk.error;
   await loadProfiles();
   S.ready = true;
@@ -356,16 +373,17 @@ function banner() {
 }
 let pushHint = null;
 function habitRow(id, date, h, mine) {
-  const v = val(id, date, h), ok = done(id, date, h), past = date < today();
+  const v = val(id, date, h), ok = done(id, date, h), w = pwOf(h) ? wk(id, h, date) : null, past = date < today() && (!w || w.counts);
+  const wTxt = w ? ` <span class="mut">· ${w.hechas}/${w.goal} esta semana${w.met ? " ✓" : ""}</span>` : "";
   if (h.kind === "check") {
-    return `<div class="hb"><button class="ck ${ok ? "on" : !mine && past ? "no" : ""}" ${mine ? `data-act="tog" data-h="${h.id}"` : "disabled"} aria-label="${esc(h.name)}">${ok ? "✓" : !mine && past ? "✕" : ""}</button><div><b>${esc(h.name)}</b>${h.at ? ` <span class="mut">${esc(h.at)}</span>` : ""}${h.why ? `<div class="mut">${esc(h.why)}</div>` : ""}</div><span></span></div>`;
+    return `<div class="hb"><button class="ck ${ok ? "on" : !mine && past ? "no" : ""}" ${mine ? `data-act="tog" data-h="${h.id}"` : "disabled"} aria-label="${esc(h.name)}">${ok ? "✓" : !mine && past ? "✕" : ""}</button><div><b>${esc(h.name)}</b>${h.at ? ` <span class="mut">${esc(h.at)}</span>` : ""}${wTxt}${h.why ? `<div class="mut">${esc(h.why)}</div>` : ""}</div><span></span></div>`;
   }
   const t = Number(h.target || 1), f = Math.min(1, v / t);
-  return `<div class="hb"><span class="ck ${ok ? "on" : ""}" aria-hidden="true">${ok ? "✓" : ""}</span><div><b>${esc(h.name)}</b> <span class="mut">${esc(v)} / ${esc(t)} ${esc(h.unit)}${h.at ? " · " + esc(h.at) : ""}</span><div class="bar"><i class="${ok ? "full" : ""}" style="width:${f * 100}%"></i></div></div>
+  return `<div class="hb"><span class="ck ${ok ? "on" : ""}" aria-hidden="true">${ok ? "✓" : ""}</span><div><b>${esc(h.name)}</b> <span class="mut">${esc(v)} / ${esc(t)} ${esc(h.unit)}${h.at ? " · " + esc(h.at) : ""}</span>${wTxt}<div class="bar"><i class="${ok ? "full" : ""}" style="width:${f * 100}%"></i></div></div>
   ${mine ? `<div class="num"><button data-act="dec" data-h="${h.id}" aria-label="Menos">−</button><input inputmode="decimal" data-h="${h.id}" value="${v || ""}" placeholder="0" aria-label="${esc(h.name)}"><button data-act="inc" data-h="${h.id}" aria-label="Más">+</button></div>` : `<span class="pill">${Math.round(f * 100)}%</span>`}</div>`;
 }
 function vHoy() {
-  const d = S.date, hs = habitsOf(S.user.id, d), dd = logOf(S.user.id, d) || {};
+  const d = S.date, hs = listOf(S.user.id, d), dd = logOf(S.user.id, d) || {};
   let h = banner();
   if (pushHint === "off" || pushHint === "ios-browser") h += `<div class="card" style="margin-top:16px"><b>Activa las notificaciones</b><p class="mut" style="margin:4px 0 10px">${pushHint === "ios-browser" ? "En iPhone: botón Compartir → “Añadir a pantalla de inicio”, y abre la app desde el icono." : "Para enterarte de los toques, el chat y los recordatorios."}</p>${pushHint === "off" ? '<button class="b" data-act="push">Activar notificaciones</button>' : ""}</div>`;
   h += `<div class="datenav"><button data-act="prev" ${d > S.ch.start_date ? "" : "disabled"} aria-label="Día anterior">‹</button><h2>${d === today() ? "Hoy" : esc(fmtDay(d))}${dayN(d) >= 1 ? ` · día ${dayN(d)}` : ""}</h2><button data-act="next" ${d < today() ? "" : "disabled"} aria-label="Día siguiente">›</button></div>`;
@@ -396,8 +414,8 @@ function media(m) {
 function vDuo() {
   const p = partnerId();
   if (!p) return banner() + `<h2>Invita a tu compañero</h2><div class="card"><p style="margin-top:0">Pásale el enlace de la app y este código para que se una:</p><div class="code">${esc(S.ch.code)}</div><button data-act="copycode" style="margin-top:10px">Copiar invitación</button></div>`;
-  const t = today(), hs = habitsOf(p, t), y = addD(t, -1);
-  const missedY = y >= S.ch.start_date ? habitsOf(p, y).filter((h) => !done(p, y, h)) : [], missedT = hs.filter((h) => !done(p, t, h));
+  const t = today(), hs = listOf(p, t), y = addD(t, -1);
+  const missedY = y >= S.ch.start_date ? habitsOf(p, y).filter((h) => !done(p, y, h)) : [], missedT = habitsOf(p, t).filter((h) => !done(p, t, h));
   const pdd = logOf(p, t) || {}, proofs = S.msgs.filter((m) => m.sender === p && m.media_path).slice(-6).reverse();
   let h = banner() + `<h2>${esc(nameOf(p))} hoy</h2>`;
   if (S.profiles[p]?.goal) h += `<div class="card"><span class="mut">Su objetivo</span><div><b>${esc(S.profiles[p].goal)}</b></div></div>`;
@@ -543,8 +561,8 @@ function vProg() {
     for (const hb of habitsOf(id)) {
       const days = Array.from({ length: T }, (_, i) => addD(S.ch.start_date, i));
       if (hb.kind === "check") {
-        const st = days.map((d) => (d > t || fromOf(hb) > d ? "" : done(id, d, hb) ? "on" : !sched(hb, d) ? "r" : d === t ? "" : "x"));
-        h += `<div style="margin-top:12px"><div class="row"><b>${esc(hb.name)}</b><span class="sp"></span><span class="mut">${st.filter((x) => x === "on").length} de ${st.filter((x) => x === "on" || x === "x").length + (st[days.indexOf(t)] === "" && sched(hb, t) && fromOf(hb) <= t ? 1 : 0)} días</span></div><div class="dots">${st.map((c, i) => `<i class="${c}" title="${days[i]}"></i>`).join("")}</div></div>`;
+        const st = days.map((d) => (d > t || fromOf(hb) > d ? "" : done(id, d, hb) ? "on" : !toca(id, hb, d) ? "r" : d === t ? "" : "x"));
+        h += `<div style="margin-top:12px"><div class="row"><b>${esc(hb.name)}</b><span class="sp"></span><span class="mut">${st.filter((x) => x === "on").length} de ${st.filter((x) => x === "on" || x === "x").length + (st[days.indexOf(t)] === "" && toca(id, hb, t) && fromOf(hb) <= t ? 1 : 0)} días</span></div><div class="dots">${st.map((c, i) => `<i class="${c}" title="${days[i]}"></i>`).join("")}</div></div>`;
         continue;
       }
       const vals = days.map((d) => (d <= t ? val(id, d, hb) : 0));
@@ -651,7 +669,7 @@ function vSem() {
   if (!S.planOK) return h + `<div class="card"><h3>Falta activar la semana</h3><p class="mut" style="margin-bottom:0">Hay que hacer un paso en Supabase (README, apartado 11). Mientras tanto, los hábitos siguen funcionando como siempre.</p></div>`;
   const bl = liveBlocks(who), hs = habitsOf(who), td = dowOf(today());
   const h0 = Math.min(6, ...bl.map((b) => Math.floor(b.start_min / 60)));
-  const loose = (d) => hs.filter((x) => (!daysOf(x) || daysOf(x).includes(d)) && !bl.some((b) => b.habit_id === x.id && b.dow === d));
+  const loose = (d) => hs.filter((x) => !pwOf(x) && (!daysOf(x) || daysOf(x).includes(d)) && !bl.some((b) => b.habit_id === x.id && b.dow === d));
   const col = (d) => lanes(bl.filter((b) => b.dow === d)).map(([b, i, n]) => `<div class="blk ${mine ? "mv" : ""}" data-bid="${b.id}" style="top:${((b.start_min - h0 * 60) / 30) * SLOT}px;height:${(b.dur / 30) * SLOT - 2}px;left:${(i / n) * 100}%;width:calc(${100 / n}% - 2px);--c:${bColor(b)}"><b>${esc(bTitle(b))}</b><small>${hm(b.start_min)}–${hm((b.start_min + b.dur) % 1440)}</small>${mine ? '<span class="rz" aria-hidden="true"></span>' : ""}</div>`).join("");
   h += `<div class="wk ${mine ? "mine" : ""}" style="--slot:${SLOT}px">
   <div class="wr wh"><span></span>${DIAS.map((l, i) => `<b class="${i === td ? "td" : ""}">${l}</b>`).join("")}</div>
@@ -681,7 +699,7 @@ async function dropDay(h, d) {
 }
 // Al guardar un hábito con días y hora, sus ladrillos aparecen solos en la semana.
 async function syncHabitBlocks(h, oldAt) {
-  if (!S.planOK) return;
+  if (!S.planOK || pwOf(h)) return;
   const ds = daysOf(h) || [0, 1, 2, 3, 4, 5, 6], mine = S.blocks.filter((b) => b.habit_id === h.id);
   const del = mine.filter((b) => !ds.includes(b.dow));
   if (del.length) { const { error } = await sb.from("blocks").delete().in("id", del.map((b) => b.id)); if (error) return fail(error); S.blocks = S.blocks.filter((b) => !del.includes(b)); }
@@ -852,12 +870,11 @@ function habitDialog(h) {
   <label>Cómo lo mides<select id="hK"><option value="num" ${e.kind !== "check" ? "selected" : ""}>Con una cantidad (min, km, páginas…)</option><option value="check" ${e.kind === "check" ? "selected" : ""}>Hecho / no hecho</option></select></label>
   <div class="grid2" id="hNum" style="gap:12px"><label>Meta diaria<input id="hT" type="number" step="any" min="0" value="${esc(e.target ?? "")}"></label><label>Unidad<input id="hU" list="units" value="${esc(e.unit || "")}"></label></div>
   <datalist id="units"><option>min</option><option>km</option><option>páginas</option><option>horas</option><option>veces</option><option>litros</option><option>pasos</option></datalist>
-  ${S.daysOK ? `<div><div class="lbl">Qué días</div><div class="chips dsel" id="hD">${DIAS.map((l, i) => `<button type="button" data-d="${i}" class="${!daysOf(e) || daysOf(e).includes(i) ? "sel" : ""}" aria-label="${DIASL[i]}">${l}</button>`).join("")}</div></div>
+  ${S.daysOK ? `<label>Cuántos días a la semana<select id="hP">${[7, 6, 5, 4, 3, 2, 1].map((n) => `<option value="${n}" ${(pwOf(e) || 7) === n ? "selected" : ""}>${n === 7 ? "Todos los días" : `${n} ${n === 1 ? "día" : "días"} a la semana`}</option>`).join("")}</select></label>
   <label>Hora (opcional)<input id="hA" type="time" step="900" value="${esc(e.at || "")}"></label>` : ""}
   <label>Por qué (opcional)<input id="hW" maxlength="80" value="${esc(e.why || "")}" placeholder="Para recordártelo cuando cueste"></label>
   <div class="row">${h ? '<button type="button" id="hDel">Quitar</button>' : ""}<span class="sp"></span><button type="button" id="hX">Cancelar</button><button class="p" type="submit">Guardar</button></div></form>`;
   const sync = () => $("#hNum").classList.toggle("hide", $("#hK").value === "check"); sync(); $("#hK").onchange = sync;
-  if ($("#hD")) $("#hD").onclick = (ev) => { const x = ev.target.closest("[data-d]"); if (x) x.classList.toggle("sel"); };
   $("#hX").onclick = () => d.close();
   if (h) $("#hDel").onclick = async () => { const { error } = await sb.from("habits").update({ archived: true }).eq("id", h.id); if (error) return fail(error); h.archived = true; if (S.planOK) { await sb.from("blocks").delete().eq("habit_id", h.id); S.blocks = S.blocks.filter((b) => b.habit_id !== h.id); } d.close(); render(); toast("Hábito quitado (su historial se conserva)"); };
   $("#hF").onsubmit = async (ev) => {
@@ -865,9 +882,8 @@ function habitDialog(h) {
     const row = { name: $("#hN").value.trim(), kind: $("#hK").value, target: Number($("#hT").value) || 1, unit: $("#hK").value === "check" ? "" : $("#hU").value.trim(), why: $("#hW").value.trim() };
     if (!row.name) return;
     if (S.daysOK) {
-      const ds = [...$("#hD").querySelectorAll(".sel")].map((x) => Number(x.dataset.d));
-      if (!ds.length) return toast("Elige al menos un día");
-      row.days = ds.length === 7 ? null : ds; row.at = $("#hA").value || null;
+      const n = Number($("#hP").value) || 7;
+      row.per_week = n >= 7 ? null : n; row.days = null; row.at = $("#hA").value || null;
     }
     const oldAt = h?.at || null;
     const q = h ? sb.from("habits").update(row).eq("id", h.id).select().single()
@@ -878,7 +894,7 @@ function habitDialog(h) {
   d.showModal();
 }
 function proofDialog() {
-  const hs = habitsOf(S.user.id, S.date), d = $("#dlg");
+  const hs = listOf(S.user.id, S.date), d = $("#dlg");
   d.innerHTML = `<form class="form" id="pF"><h2 style="margin:0">Subir prueba</h2><label>De qué hábito<select id="pH"><option value="">General</option>${hs.map((h) => `<option>${esc(h.name)}</option>`).join("")}</select></label><label>Foto o vídeo<input type="file" id="pFile" accept="image/*,video/*" required></label><label>Comentario<input id="pT" placeholder="Opcional"></label><p class="mut" id="pS" style="margin:0"></p><div class="row"><span class="sp"></span><button type="button" id="pX">Cancelar</button><button class="p" type="submit">Subir</button></div></form>`;
   $("#pX").onclick = () => d.close();
   $("#pF").onsubmit = async (ev) => {

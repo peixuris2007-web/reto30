@@ -31,6 +31,12 @@ async function pushTo(userIds: string[], payload: Record<string, unknown>) {
   return sent;
 }
 
+type Hab = { id: string; kind: string; target: number; days?: number[] | null; per_week?: number | null; from_date: string; created_at?: string };
+// Fechas 'YYYY-MM-DD'. 0 = lunes … 6 = domingo.
+const addD = (s: string, n: number) => new Date(Date.parse(s + "T12:00:00Z") + n * 864e5).toISOString().slice(0, 10);
+const daysBetween = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
+const dowOf = (s: string) => (new Date(s + "T12:00:00Z").getUTCDay() + 6) % 7;
+
 Deno.serve(async (req) => {
   if (req.headers.get("x-cron-secret") !== Deno.env.get("CRON_SECRET")) return new Response("no", { status: 401 });
 
@@ -45,7 +51,8 @@ Deno.serve(async (req) => {
     const [{ data: mem }, { data: hs }, { data: ls }, { data: profs }] = await Promise.all([
       admin.from("members").select("user_id").eq("challenge_id", c.id),
       admin.from("habits").select("*").eq("challenge_id", c.id).eq("archived", false),
-      admin.from("logs").select("*").eq("challenge_id", c.id).eq("day", today),
+      // Logs de toda la semana (lunes a hoy) para los hábitos de «N días por semana».
+      admin.from("logs").select("*").eq("challenge_id", c.id).gte("day", addD(today, -dowOf(today))).lte("day", today),
       admin.from("profiles").select("id,name"),
     ]);
     const nameOf = (id: string) => profs?.find((p) => p.id === id)?.name || "Tu compañero";
@@ -54,14 +61,26 @@ Deno.serve(async (req) => {
       // Igual que la app: un hábito creado antes de empezar cuenta desde el día 1.
       const fromOf = (h: { from_date: string; created_at?: string }) =>
         h.from_date > c.start_date && h.created_at && new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(new Date(h.created_at)) < h.from_date ? c.start_date : h.from_date;
-      // Solo los hábitos que tocan hoy (0 = lunes … 6 = domingo; sin días = todos).
-      const dow = (new Date(today + "T12:00:00Z").getUTCDay() + 6) % 7;
-      const toca = (h: { days?: number[] | null }) => !Array.isArray(h.days) || !h.days.length || h.days.map(Number).includes(dow);
+      const dow = dowOf(today);
+      const valOn = (h: Hab, d: string) => Number((ls ?? []).find((l) => l.owner === m.user_id && l.day === d)?.vals?.[h.id] ?? 0);
+      const doneOn = (h: Hab, d: string) => (h.kind === "check" ? valOn(h, d) >= 1 : valOn(h, d) >= Number(h.target || 1));
+      // Igual que la app. «N días por semana»: solo avisa si ya no se puede dejar para otro día de la semana.
+      const toca = (h: Hab) => {
+        const n = Number(h.per_week);
+        if (n >= 1 && n <= 6) {
+          const ws = addD(today, -dow), end = addD(c.start_date, c.days - 1);
+          const a = [fromOf(h), c.start_date, ws].sort()[2], b = [end, addD(ws, 6)].sort()[0];
+          const avail = a <= b ? daysBetween(a, b) + 1 : 0, goal = Math.min(avail, Math.ceil((n * avail) / 7));
+          let before = 0;
+          for (let x = a; x < today; x = addD(x, 1)) if (doneOn(h, x)) before++;
+          const need = goal - before, left = today <= b ? daysBetween(today, b) + 1 : 0;
+          return need > 0 && need >= left;
+        }
+        return !Array.isArray(h.days) || !h.days.length || h.days.map(Number).includes(dow);
+      };
       const mine = (hs ?? []).filter((h) => h.owner === m.user_id && fromOf(h) <= today && toca(h));
       if (!mine.length) continue;
-      const v = (ls ?? []).find((l) => l.owner === m.user_id)?.vals ?? {};
-      const missing = mine.filter((h) =>
-        h.kind === "check" ? !(Number(v[h.id]) >= 1) : !(Number(v[h.id] ?? 0) >= Number(h.target)));
+      const missing = mine.filter((h) => !doneOn(h, today));
       if (!missing.length) continue;
 
       sent += await pushTo([m.user_id], {
