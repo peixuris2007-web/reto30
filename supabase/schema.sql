@@ -203,3 +203,10 @@ create policy "subir mi media" on storage.objects for insert to authenticated
               and (storage.foldername(name))[2] = auth.uid()::text);
 create policy "borrar mi media" on storage.objects for delete to authenticated
   using (bucket_id = 'media' and (storage.foldername(name))[2] = auth.uid()::text);
+
+-- ---------- Permisos para la API (hacen falta en proyectos sin permisos automáticos) ----------
+grant usage on schema public to authenticated, service_role;
+grant select, insert, update, delete on
+  public.profiles, public.challenges, public.members, public.habits,
+  public.logs, public.messages, public.reports, public.push_subs
+  to authenticated, service_role;
