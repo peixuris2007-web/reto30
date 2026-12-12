@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Reto 30</title>
+<meta name="theme-color" content="#1d2fd6">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Reto 30">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0a0d1f);--ink:light-dark(#0e1020,#eef0ff);--mut:light-dark(#5a5f78,#9aa0c4);--card:light-dark(#f2f3fa,#141836);--line:light-dark(#dfe1ee,#262b52);--blue:#1d2fd6;--blue2:light-dark(#1d2fd6,#5566ff);--acc:#ff4d1a;--st:env(safe-area-inset-top);--sb:env(safe-area-inset-bottom)}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html{background:var(--blue)}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip;padding-bottom:calc(84px + var(--sb));min-height:100vh}
+h1,h2,.stat{font-family:Anton,Impact,sans-serif;font-weight:400;line-height:1.05;letter-spacing:.01em}
+h2{font-size:28px;margin:26px 0 12px}
+h3{font-size:17px;margin:0 0 8px}
+button,input,textarea,select{font:inherit;color:inherit}
+button{cursor:pointer;border:0;border-radius:12px;min-height:44px;padding:0 16px;background:var(--card);font-weight:600}
+button:disabled{opacity:.5}
+button.p{background:var(--acc);color:#fff}
+button.b{background:var(--blue);color:#fff}
+button.link{background:none;padding:0;min-height:0;color:var(--blue2);text-decoration:underline}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+input,textarea,select{font-size:16px;background:var(--bg);border:1.5px solid var(--line);border-radius:12px;padding:10px 12px;min-height:44px;width:100%}
+textarea{min-height:80px;resize:vertical}
+label{font-size:14px;font-weight:600;display:grid;gap:4px}
+a{color:var(--blue2)}
+.wrap{max-width:1000px;margin:0 auto;padding:0 16px}
+header{background:var(--blue);color:#fff;padding:calc(14px + var(--st)) 0 20px}
+header .day{font-size:clamp(44px,12vw,80px);margin:0}
+header .day small{font-size:.42em;opacity:.7}
+header .sub{opacity:.85;font-size:15px}
+.duo{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:16px}
+.pl{background:rgba(255,255,255,.1);border-radius:18px;padding:12px;display:flex;gap:10px;align-items:center}
+.pl svg{flex:none}
+.pl .n{font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pl .s{font-size:13px;opacity:.85}
+.pl .st{font-family:Anton,sans-serif;font-size:26px;line-height:1}
+.blocks{display:flex;gap:6px;margin-top:14px}
+.blocks div{flex:1;height:8px;border-radius:4px;background:rgba(255,255,255,.2);overflow:hidden}
+.blocks i{display:block;height:100%;background:var(--acc)}
+.bl{display:flex;justify-content:space-between;font-size:12px;opacity:.8;margin-top:4px}
+nav{position:fixed;bottom:0;left:0;right:0;background:var(--bg);border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(5,1fr);z-index:9;padding-bottom:var(--sb)}
+nav button{background:none;border-radius:0;min-height:62px;font-size:12px;color:var(--mut);display:grid;place-items:center;gap:2px;padding:6px 2px;position:relative}
+nav button svg{width:24px;height:24px}
+nav button.on{color:var(--acc)}
+nav .badge{position:absolute;top:6px;left:55%;background:var(--acc);color:#fff;border-radius:9px;font-size:11px;min-width:18px;padding:0 5px;line-height:18px}
+.card{background:var(--card);border-radius:18px;padding:16px;margin-bottom:12px}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.sp{flex:1}
+.mut{color:var(--mut);font-size:14px}
+.hb{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}
+.hb:last-child{border:0}
+.ck{width:44px;height:44px;border-radius:50%;border:2.5px solid var(--line);background:var(--bg);display:grid;place-items:center;padding:0;font-size:20px;color:inherit}
+.ck.on{background:var(--blue2);border-color:var(--blue2);color:#fff}
+.ck.no{color:var(--acc);border-color:var(--acc)}
+.num{display:flex;align-items:center;gap:4px}
+.num input{width:70px;text-align:center;padding:8px 4px}
+.num button{width:44px;padding:0}
+.bar{height:6px;background:var(--line);border-radius:3px;overflow:hidden;margin-top:6px}
+.bar i{display:block;height:100%;background:var(--blue2)}
+.bar i.full{background:var(--acc)}
+.datenav{display:flex;align-items:center;gap:8px;margin:20px 0 12px}
+.datenav h2{margin:0;flex:1;font-size:24px}
+.datenav button{width:44px;padding:0}
+.banner{background:var(--acc);color:#fff;border-radius:16px;padding:12px 16px;margin:16px 0 0;display:flex;gap:12px;align-items:center}
+.banner button{background:rgba(255,255,255,.22);color:#fff}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:12px}
+.heat{display:grid;grid-template-columns:repeat(15,minmax(0,1fr));gap:4px;margin:10px 0 14px}
+.heat i{aspect-ratio:1;border-radius:4px;background:var(--line);display:block}
+.heat i.f{outline:2px solid var(--acc);outline-offset:1px}
+.bars{display:flex;align-items:flex-end;gap:2px;height:70px;margin-top:8px}
+.bars i{flex:1;background:var(--blue2);border-radius:2px 2px 0 0;min-height:2px}
+.bars i.z{background:var(--line)}
+.msgs{display:flex;flex-direction:column;gap:8px;padding:16px 0 8px}
+.m{max-width:82%;padding:9px 13px;border-radius:16px;background:var(--card);align-self:flex-start;overflow-wrap:anywhere}
+.m.me{align-self:flex-end;background:var(--blue);color:#fff}
+.m.nudge{background:var(--acc);color:#fff}
+.m.done{background:transparent;border:1.5px solid var(--acc);align-self:center;text-align:center}
+.m .t{font-size:12px;opacity:.7;margin-top:2px}
+.m img,.m video,.card img,.card video{display:block;max-width:100%;max-height:360px;border-radius:10px;margin:4px 0;background:var(--line)}
+.m .tag{font-size:12px;font-weight:700;opacity:.9}
+.compose{position:fixed;left:0;right:0;bottom:calc(62px + var(--sb));background:var(--bg);border-top:1px solid var(--line);padding:8px 0;z-index:8}
+.compose .wrap{display:flex;gap:8px}
+.compose button{flex:none}
+.chatpad{height:70px}
+.rep{white-space:pre-wrap}
+.pill{display:inline-block;background:var(--bg);border-radius:999px;padding:2px 10px;font-size:13px;font-weight:600}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+.chips button{min-height:40px;font-weight:500;background:var(--bg);border:1.5px solid var(--line)}
+.chips button.sel{border-color:var(--acc)}
+dialog{border:0;border-radius:20px;padding:20px;background:var(--bg);color:var(--ink);width:min(92vw,480px)}
+dialog::backdrop{background:rgba(0,0,0,.5)}
+.form{display:grid;gap:12px}
+.hide{display:none!important}
+.center{min-height:70vh;display:grid;place-items:center}
+.stat{font-size:34px}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.code{font-family:Anton,sans-serif;font-size:40px;letter-spacing:.12em;color:var(--acc)}
+#toast{position:fixed;left:50%;top:calc(12px + var(--st));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;z-index:99;font-weight:600;max-width:90vw}
+</style>
+</head>
+<body>
+<header id="hdr"><div class="wrap"><h1 class="day">Reto 30</h1><div class="sub">Cargando…</div></div></header>
+<main class="wrap" id="view"></main>
+<div class="compose hide" id="compose"><div class="wrap">
+  <button id="attach" aria-label="Adjuntar foto o vídeo">📎</button>
+  <input id="msgIn" placeholder="Escribe algo…" autocomplete="off" enterkeyhint="send">
+  <button class="p" id="send">Enviar</button>
+  <input type="file" id="file" accept="image/*,video/*" class="hide">
+</div></div>
+<nav id="nav" class="hide"></nav>
+<dialog id="dlg"></dialog>
+<div id="toast" hidden></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

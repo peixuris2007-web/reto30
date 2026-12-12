@@ -1,0 +1,491 @@
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
+import { SUPABASE_URL, SUPABASE_ANON_KEY, VAPID_PUBLIC_KEY } from "./config.js";
+
+const $ = (s) => document.querySelector(s);
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const pad = (n) => String(n).padStart(2, "0");
+const ymd = (d) => d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
+const parse = (s) => { const [a, b, c] = s.split("-").map(Number); return new Date(a, b - 1, c); };
+const addD = (s, n) => { const d = parse(s); d.setDate(d.getDate() + n); return ymd(d); };
+const diff = (a, b) => Math.round((parse(b) - parse(a)) / 864e5);
+const today = () => ymd(new Date());
+const fmtDay = (s) => parse(s).toLocaleDateString("es-ES", { weekday: "long", day: "numeric", month: "long" });
+const fmtT = (ts) => { const d = new Date(ts); return (ymd(d) === today() ? "" : d.toLocaleDateString("es-ES", { day: "numeric", month: "short" }) + " ") + pad(d.getHours()) + ":" + pad(d.getMinutes()); };
+const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
+if (SUPABASE_URL.includes("TU-PROYECTO")) {
+  document.body.innerHTML = '<div class="wrap center"><div class="card"><h2>Falta configurar</h2><p>Rellena <b>config.js</b> con los datos de tu proyecto de Supabase (mira el README).</p></div></div>';
+  throw new Error("config.js sin rellenar");
+}
+const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+
+const S = {
+  user: null, ch: null, members: [], profiles: {}, habits: [], logs: {}, msgs: [], reports: [], urls: {},
+  tab: ["hoy", "duo", "chat", "prog", "hab"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "hoy",
+  date: today(), ready: false, authMode: "signup",
+};
+
+/* ================= derivados ================= */
+const partnerId = () => S.members.map((m) => m.user_id).find((id) => id !== S.user.id) || null;
+const nameOf = (id) => S.profiles[id]?.name || "Compañero";
+const habitsOf = (id, date) => S.habits
+  .filter((h) => h.owner === id && !h.archived && (!date || h.from_date <= date))
+  .sort((a, b) => a.sort - b.sort || a.created_at.localeCompare(b.created_at));
+const logOf = (id, date) => S.logs[id + "_" + date];
+const val = (id, date, h) => Number(logOf(id, date)?.vals?.[h.id] || 0);
+const done = (id, date, h) => (h.kind === "check" ? val(id, date, h) >= 1 : val(id, date, h) >= Number(h.target || 1));
+const pct = (id, date) => { const hs = habitsOf(id, date); return hs.length ? hs.filter((h) => done(id, date, h)).length / hs.length : 0; };
+const dayN = (d = today()) => (S.ch ? diff(S.ch.start_date, d) + 1 : 0);
+const total = () => Number(S.ch?.days || 30);
+const block = () => Number(S.ch?.block || 7);
+function streak(id) {
+  if (!S.ch) return { cur: 0, best: 0 };
+  const t = today(); let d = pct(id, t) >= 1 ? t : addD(t, -1), cur = 0;
+  while (d >= S.ch.start_date && pct(id, d) >= 1) { cur++; d = addD(d, -1); }
+  let best = 0, run = 0;
+  for (let x = S.ch.start_date; x <= t; x = addD(x, 1)) { if (pct(id, x) >= 1) { run++; best = Math.max(best, run); } else if (x !== t) run = 0; }
+  return { cur, best };
+}
+const myMember = () => S.members.find((m) => m.user_id === S.user.id);
+const unread = () => { const seen = myMember()?.seen_at || "1970"; return S.msgs.filter((m) => m.sender !== S.user.id && m.created_at > seen); };
+
+/* ================= utilidades ================= */
+let toastT;
+function toast(t) { const el = $("#toast"); el.textContent = t; el.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => (el.hidden = true), 3200); }
+const fail = (e, what = "guardar") => { console.error(e); toast(`No se pudo ${what}: ${e?.message || "error"}`); };
+
+/* ================= datos ================= */
+let chan;
+async function loadAll() {
+  const { data: mem, error } = await sb.from("members").select("challenge_id").eq("user_id", S.user.id).order("joined_at", { ascending: false }).limit(1);
+  if (error) return fail(error, "cargar");
+  if (!mem.length) { S.ch = null; S.ready = true; render(); return; }
+  const cid = mem[0].challenge_id;
+  const [c, ms, hs, ls, msgs, reps] = await Promise.all([
+    sb.from("challenges").select("*").eq("id", cid).single(),
+    sb.from("members").select("*").eq("challenge_id", cid),
+    sb.from("habits").select("*").eq("challenge_id", cid),
+    sb.from("logs").select("*").eq("challenge_id", cid),
+    sb.from("messages").select("*").eq("challenge_id", cid).order("created_at", { ascending: false }).limit(400),
+    sb.from("reports").select("*").eq("challenge_id", cid).order("created_at"),
+  ]);
+  const err = [c, ms, hs, ls, msgs, reps].find((r) => r.error);
+  if (err) return fail(err.error, "cargar");
+  S.ch = c.data; S.members = ms.data; S.habits = hs.data; S.reports = reps.data;
+  S.logs = Object.fromEntries(ls.data.map((l) => [l.owner + "_" + l.day, l]));
+  S.msgs = msgs.data.reverse();
+  await loadProfiles();
+  S.ready = true;
+  if (!chan || chan.cid !== cid) subscribe(cid);
+  render(); signMedia();
+}
+async function loadProfiles() {
+  const ids = S.members.map((m) => m.user_id);
+  if (!ids.length) return;
+  const { data } = await sb.from("profiles").select("*").in("id", ids);
+  S.profiles = Object.fromEntries((data || []).map((p) => [p.id, p]));
+}
+function upsertBy(list, row, key = "id") { const i = list.findIndex((x) => x[key] === row[key]); if (i < 0) list.push(row); else list[i] = row; }
+function subscribe(cid) {
+  if (chan) sb.removeChannel(chan);
+  const f = `challenge_id=eq.${cid}`;
+  chan = sb.channel("reto-" + cid)
+    .on("postgres_changes", { event: "*", schema: "public", table: "habits", filter: f }, (p) => { if (p.new?.id) upsertBy(S.habits, p.new); render(); })
+    .on("postgres_changes", { event: "*", schema: "public", table: "logs", filter: f }, (p) => { if (p.new?.owner) { const k = p.new.owner + "_" + p.new.day; if (p.new.owner !== S.user.id || !pendingWrites[k]) S.logs[k] = p.new; } render(); })
+    .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages", filter: f }, (p) => { upsertBy(S.msgs, p.new); S.msgs.sort((a, b) => a.created_at.localeCompare(b.created_at)); render(); signMedia(); })
+    .on("postgres_changes", { event: "INSERT", schema: "public", table: "reports", filter: f }, (p) => { upsertBy(S.reports, p.new); render(); })
+    .on("postgres_changes", { event: "*", schema: "public", table: "members", filter: f }, async (p) => { if (p.new?.user_id) upsertBy(S.members, p.new, "user_id"); await loadProfiles(); render(); })
+    .on("postgres_changes", { event: "UPDATE", schema: "public", table: "challenges", filter: `id=eq.${cid}` }, (p) => { S.ch = p.new; render(); })
+    .on("postgres_changes", { event: "UPDATE", schema: "public", table: "profiles" }, (p) => { if (S.profiles[p.new.id]) S.profiles[p.new.id] = p.new; render(); })
+    .subscribe();
+  chan.cid = cid;
+}
+// Al volver a la app (iOS corta la conexión en segundo plano) recargamos todo.
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && S.user) { if (S.date > today() || S.date === S._lastToday) S.date = today(); S._lastToday = today(); loadAll(); } });
+
+async function signMedia() {
+  const paths = S.msgs.filter((m) => m.media_path && !S.urls[m.media_path]).map((m) => m.media_path);
+  if (!paths.length) return;
+  const { data } = await sb.storage.from("media").createSignedUrls(paths, 60 * 60 * 24 * 7);
+  (data || []).forEach((d) => { if (d.signedUrl) S.urls[d.path] = d.signedUrl; });
+  render();
+}
+
+/* ---- guardar el día (una escritura a la vez por día) ---- */
+const pendingWrites = {}, chains = {};
+function saveDay(date, patch) {
+  const me = S.user.id, key = me + "_" + date;
+  const before = pct(me, date);
+  const cur = S.logs[key] || { challenge_id: S.ch.id, owner: me, day: date, vals: {}, note: "", mood: null };
+  const next = { ...cur, ...patch, vals: { ...cur.vals, ...(patch.vals || {}) }, updated_at: new Date().toISOString() };
+  S.logs[key] = next; render();
+  pendingWrites[key] = (pendingWrites[key] || 0) + 1;
+  chains[key] = (chains[key] || Promise.resolve()).then(async () => {
+    const { error } = await sb.from("logs").upsert({ challenge_id: S.ch.id, owner: me, day: date, vals: S.logs[key].vals, note: S.logs[key].note, mood: S.logs[key].mood, updated_at: new Date().toISOString() });
+    if (error) fail(error);
+  }).finally(() => { pendingWrites[key]--; });
+  if (date === today() && before < 1 && pct(me, date) >= 1) {
+    const already = S.msgs.some((m) => m.sender === me && m.kind === "done" && m.habit === date);
+    if (!already) send(`Día ${dayN(date)} completado. ${streak(me).cur} de racha 🔥`, { kind: "done", habit: date });
+  }
+}
+
+async function send(body, extra = {}) {
+  body = (body || "").trim();
+  if (!body && !extra.media_path) return;
+  const { data, error } = await sb.from("messages").insert({ challenge_id: S.ch.id, body, kind: "msg", ...extra }).select().single();
+  if (error) return fail(error, "enviar");
+  upsertBy(S.msgs, data); render(); signMedia();
+  sb.functions.invoke("notify", { body: { message_id: data.id } }).catch(() => {});
+}
+
+async function compress(file) {
+  if (!file.type.startsWith("image/") || file.type === "image/gif") return file;
+  try {
+    const bmp = await createImageBitmap(file);
+    const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+    const c = document.createElement("canvas"); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+    const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.82));
+    return blob ? new File([blob], "foto.jpg", { type: "image/jpeg" }) : file;
+  } catch { return file; }
+}
+async function upload(file) {
+  const f = await compress(file);
+  if (f.size > 50 * 1024 * 1024) { toast("Máximo 50 MB por archivo. Recorta el vídeo."); return null; }
+  const ext = (f.name.split(".").pop() || "bin").toLowerCase().replace(/[^a-z0-9]/g, "") || "bin";
+  const path = `${S.ch.id}/${S.user.id}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+  const { error } = await sb.storage.from("media").upload(path, f, { contentType: f.type || "application/octet-stream" });
+  if (error) { fail(error, "subir"); return null; }
+  return { media_path: path, media_type: f.type };
+}
+
+/* ---- notificaciones push ---- */
+const b64ToU8 = (b) => { const p = "=".repeat((4 - (b.length % 4)) % 4); const r = atob((b + p).replace(/-/g, "+").replace(/_/g, "/")); return Uint8Array.from([...r].map((c) => c.charCodeAt(0))); };
+async function pushState() {
+  if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) return isIOS() && !standalone() ? "ios-browser" : "unsupported";
+  if (Notification.permission === "denied") return "denied";
+  const reg = await navigator.serviceWorker.ready;
+  return (await reg.pushManager.getSubscription()) ? "on" : "off";
+}
+async function enablePush() {
+  try {
+    const st = await pushState();
+    if (st === "ios-browser") return toast("Primero añade la app a la pantalla de inicio y ábrela desde ahí.");
+    if (st === "unsupported") return toast("Este navegador no admite notificaciones.");
+    const perm = await Notification.requestPermission();
+    if (perm !== "granted") return toast("Has bloqueado las notificaciones. Actívalas en los ajustes del móvil.");
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToU8(VAPID_PUBLIC_KEY) });
+    const j = sub.toJSON();
+    const { error } = await sb.from("push_subs").upsert({ endpoint: j.endpoint, user_id: S.user.id, p256dh: j.keys.p256dh, auth: j.keys.auth });
+    if (error) return fail(error, "activar las notificaciones");
+    toast("Notificaciones activadas 🔔"); render();
+  } catch (e) { fail(e, "activar las notificaciones"); }
+}
+// Si ya estaban activadas, refrescamos la suscripción en la base de datos (por si cambió).
+async function refreshPush() {
+  try {
+    if ((await pushState()) !== "on") return;
+    const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription();
+    const j = sub.toJSON();
+    await sb.from("push_subs").upsert({ endpoint: j.endpoint, user_id: S.user.id, p256dh: j.keys.p256dh, auth: j.keys.auth });
+  } catch {}
+}
+
+async function markSeen() {
+  const u = unread(); if (!u.length) return;
+  const ts = u[u.length - 1].created_at, m = myMember(); if (m) m.seen_at = ts;
+  await sb.from("members").update({ seen_at: ts }).eq("challenge_id", S.ch.id).eq("user_id", S.user.id);
+}
+
+/* ================= vistas ================= */
+const ICON = {
+  hoy: '<path d="M5 12l5 5L20 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>',
+  duo: '<circle cx="8" cy="9" r="3.2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="16.5" cy="9" r="3.2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M2.5 19c.8-3 3-4.5 5.5-4.5s4.7 1.5 5.5 4.5M11 19c.8-3 3-4.5 5.5-4.5S21 16 21.7 19" fill="none" stroke="currentColor" stroke-width="2"/>',
+  chat: '<path d="M4 5h16v11H9l-5 4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>',
+  prog: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>',
+  hab: '<circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+};
+const TABS = [["hoy", "Hoy"], ["duo", "Compañero"], ["chat", "Chat"], ["prog", "Progreso"], ["hab", "Ajustes"]];
+
+function ring(p, size = 56) {
+  const r = size / 2 - 6, c = 2 * Math.PI * r, h = size / 2;
+  return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" aria-hidden="true"><circle cx="${h}" cy="${h}" r="${r}" fill="none" stroke="rgba(255,255,255,.22)" stroke-width="7"/><circle cx="${h}" cy="${h}" r="${r}" fill="none" stroke="${p >= 1 ? "#ff4d1a" : "#fff"}" stroke-width="7" stroke-linecap="round" stroke-dasharray="${c * p} ${c}" transform="rotate(-90 ${h} ${h})"/><text x="50%" y="54%" text-anchor="middle" dominant-baseline="middle" fill="#fff" font-size="13" font-weight="700" font-family="Inter">${Math.round(p * 100)}%</text></svg>`;
+}
+function header() {
+  if (!S.user || !S.ch) { $("#hdr").innerHTML = '<div class="wrap"><h1 class="day">Reto 30</h1><div class="sub">30 días. Dos personas. Cero excusas.</div></div>'; return; }
+  const n = dayN(), T = total(), B = block(), ids = [S.user.id, partnerId()].filter(Boolean), pre = n < 1, post = n > T;
+  const big = pre ? `Faltan ${1 - n} días` : post ? "Reto completado" : `Día ${n}<small> / ${T}</small>`;
+  const nb = Math.ceil(T / B);
+  const blocks = Array.from({ length: nb }, (_, i) => { const s = i * B, e = Math.min(T, s + B), f = Math.max(0, Math.min(1, (n - 1 - s) / (e - s))); return `<div><i style="width:${(pre ? 0 : post ? 1 : f) * 100}%"></i></div>`; }).join("");
+  const labels = Array.from({ length: nb }, (_, i) => `<span>día ${Math.min(T, (i + 1) * B)}</span>`).join("");
+  $("#hdr").innerHTML = `<div class="wrap"><h1 class="day">${big}</h1><div class="sub">${esc(S.ch.title)} · empieza el ${esc(fmtDay(S.ch.start_date))}</div>
+  <div class="duo">${ids.map((id) => { const s = streak(id); return `<div class="pl">${ring(pct(id, today()))}<div><div class="n">${esc(nameOf(id))}${id === S.user.id ? " (tú)" : ""}</div><div class="st">${s.cur} 🔥</div><div class="s">racha · mejor ${s.best}</div></div></div>`; }).join("")}
+  ${ids.length < 2 ? `<div class="pl"><div class="s">Esperando a tu compañero.<br>Código: <b>${esc(S.ch.code)}</b></div></div>` : ""}</div>
+  <div class="blocks">${blocks}</div><div class="bl">${labels}</div></div>`;
+}
+function nav() {
+  const u = unread().length;
+  $("#nav").innerHTML = TABS.map(([k, l]) => `<button data-tab="${k}" class="${S.tab === k ? "on" : ""}" aria-label="${l}"><svg viewBox="0 0 24 24">${ICON[k]}</svg>${l}${k === "chat" && u ? `<span class="badge">${u}</span>` : ""}</button>`).join("");
+  document.title = (u ? `(${u}) ` : "") + "Reto 30";
+  if ("setAppBadge" in navigator) (u ? navigator.setAppBadge(u) : navigator.clearAppBadge()).catch(() => {});
+}
+function banner() {
+  const nudges = unread().filter((m) => m.kind === "nudge");
+  if (!nudges.length || S.tab === "chat") return "";
+  const m = nudges[nudges.length - 1];
+  return `<div class="banner"><div class="sp"><b>${esc(nameOf(m.sender))} te ha dado un toque</b><br>${esc(m.body)}</div><button data-act="seen">Vale</button></div>`;
+}
+let pushHint = null;
+function habitRow(id, date, h, mine) {
+  const v = val(id, date, h), ok = done(id, date, h), past = date < today();
+  if (h.kind === "check") {
+    return `<div class="hb"><button class="ck ${ok ? "on" : !mine && past ? "no" : ""}" ${mine ? `data-act="tog" data-h="${h.id}"` : "disabled"} aria-label="${esc(h.name)}">${ok ? "✓" : !mine && past ? "✕" : ""}</button><div><b>${esc(h.name)}</b>${h.why ? `<div class="mut">${esc(h.why)}</div>` : ""}</div><span></span></div>`;
+  }
+  const t = Number(h.target || 1), f = Math.min(1, v / t);
+  return `<div class="hb"><span class="ck ${ok ? "on" : ""}" aria-hidden="true">${ok ? "✓" : ""}</span><div><b>${esc(h.name)}</b> <span class="mut">${esc(v)} / ${esc(t)} ${esc(h.unit)}</span><div class="bar"><i class="${ok ? "full" : ""}" style="width:${f * 100}%"></i></div></div>
+  ${mine ? `<div class="num"><button data-act="dec" data-h="${h.id}" aria-label="Menos">−</button><input inputmode="decimal" data-h="${h.id}" value="${v || ""}" placeholder="0" aria-label="${esc(h.name)}"><button data-act="inc" data-h="${h.id}" aria-label="Más">+</button></div>` : `<span class="pill">${Math.round(f * 100)}%</span>`}</div>`;
+}
+function vHoy() {
+  const d = S.date, hs = habitsOf(S.user.id, d), dd = logOf(S.user.id, d) || {};
+  let h = banner();
+  if (pushHint === "off" || pushHint === "ios-browser") h += `<div class="card" style="margin-top:16px"><b>Activa las notificaciones</b><p class="mut" style="margin:4px 0 10px">${pushHint === "ios-browser" ? "En iPhone: botón Compartir → “Añadir a pantalla de inicio”, y abre la app desde el icono." : "Para enterarte de los toques, el chat y los recordatorios."}</p>${pushHint === "off" ? '<button class="b" data-act="push">Activar notificaciones</button>' : ""}</div>`;
+  h += `<div class="datenav"><button data-act="prev" ${d > S.ch.start_date ? "" : "disabled"} aria-label="Día anterior">‹</button><h2>${d === today() ? "Hoy" : esc(fmtDay(d))}${dayN(d) >= 1 ? ` · día ${dayN(d)}` : ""}</h2><button data-act="next" ${d < today() ? "" : "disabled"} aria-label="Día siguiente">›</button></div>`;
+  if (!hs.length) return h + `<div class="card"><h3>Aún no tienes hábitos</h3><p class="mut">Haz tu lista inicial: qué quieres conseguir y cómo lo vas a medir.</p><button class="p" data-act="newh">Añadir mi primer hábito</button></div>`;
+  h += `<div class="card">${hs.map((x) => habitRow(S.user.id, d, x, true)).join("")}</div>`;
+  h += `<div class="card"><h3>Cómo ha ido el día</h3><div class="chips">${["😵", "😕", "😐", "🙂", "🔥"].map((e, i) => `<button data-act="mood" data-m="${i + 1}" class="${dd.mood === i + 1 ? "sel" : ""}" aria-label="Ánimo ${i + 1}">${e}</button>`).join("")}</div>
+  <textarea id="note" placeholder="Notas del día: qué ha costado, qué ha salido bien…">${esc(dd.note || "")}</textarea>
+  <div class="row" style="margin-top:10px"><button data-act="savenote">Guardar nota</button><span class="sp"></span><button class="b" data-act="proof">📷 Subir prueba</button></div></div>`;
+  return h;
+}
+function media(m) {
+  if (!m.media_path) return "";
+  const url = S.urls[m.media_path];
+  if (!url) return `<div class="mut">Cargando ${m.media_type?.startsWith("video") ? "vídeo" : "foto"}…</div>`;
+  return m.media_type?.startsWith("video") ? `<video src="${esc(url)}" controls playsinline preload="metadata"></video>` : `<img src="${esc(url)}" alt="Prueba" loading="lazy">`;
+}
+function vDuo() {
+  const p = partnerId();
+  if (!p) return banner() + `<h2>Invita a tu compañero</h2><div class="card"><p style="margin-top:0">Pásale el enlace de la app y este código para que se una:</p><div class="code">${esc(S.ch.code)}</div><button data-act="copycode" style="margin-top:10px">Copiar invitación</button></div>`;
+  const t = today(), hs = habitsOf(p, t), y = addD(t, -1);
+  const missedY = y >= S.ch.start_date ? habitsOf(p, y).filter((h) => !done(p, y, h)) : [], missedT = hs.filter((h) => !done(p, t, h));
+  const pdd = logOf(p, t) || {}, proofs = S.msgs.filter((m) => m.sender === p && m.media_path).slice(-6).reverse();
+  let h = banner() + `<h2>${esc(nameOf(p))} hoy</h2>`;
+  if (S.profiles[p]?.goal) h += `<div class="card"><span class="mut">Su objetivo</span><div><b>${esc(S.profiles[p].goal)}</b></div></div>`;
+  h += `<div class="card">${hs.length ? hs.map((x) => habitRow(p, t, x, false)).join("") : '<p class="mut">Aún no ha puesto hábitos.</p>'}${pdd.note ? `<p class="mut" style="margin-bottom:0">“${esc(pdd.note)}”</p>` : ""}</div>`;
+  if (missedY.length) h += `<div class="card" style="border:2px solid var(--acc)"><h3>Ayer se saltó: ${missedY.map((x) => esc(x.name)).join(", ")}</h3><p class="mut" style="margin:0">Dale un toque: le llegará una notificación.</p></div>`;
+  const opts = [missedT[0] ? `¿Y lo de ${missedT[0].name} qué?` : "¡Vamos, que hoy se puede!", missedY[0] ? `Ayer no hiciste ${missedY[0].name}. Hoy no se perdona.` : "Racha intacta, sigue así 💪", "Disciplina > motivación", "Te estoy vigilando 👀"];
+  h += `<div class="card"><h3>Darle un toque</h3><div class="chips">${opts.map((s) => `<button data-act="nudge" data-t="${esc(s)}">${esc(s)}</button>`).join("")}</div>
+  <div class="row"><input id="nudgeIn" placeholder="O escribe el tuyo…" style="flex:1"><button class="p" data-act="nudgec">Enviar</button></div></div>`;
+  if (proofs.length) h += `<h2>Sus últimas pruebas</h2><div class="grid2">${proofs.map((m) => `<div class="card">${media(m)}<div class="mut">${m.habit && m.kind === "proof" ? esc(m.habit) + " · " : ""}${esc(fmtT(m.created_at))}</div></div>`).join("")}</div>`;
+  return h;
+}
+function vChat() {
+  return `<div class="msgs">${S.msgs.length ? S.msgs.map((m) => {
+    const me = m.sender === S.user.id;
+    if (m.kind === "done") return `<div class="m done"><b>${esc(me ? "Tú" : nameOf(m.sender))}</b>: ${esc(m.body)}<div class="t">${esc(fmtT(m.created_at))}</div></div>`;
+    return `<div class="m ${me ? "me" : ""} ${m.kind === "nudge" ? "nudge" : ""}">${m.kind === "nudge" ? `<div class="tag">👊 Toque${me ? "" : " de " + esc(nameOf(m.sender))}</div>` : ""}${m.kind === "proof" ? `<div class="tag">Prueba${m.habit ? " · " + esc(m.habit) : ""}</div>` : ""}${media(m)}${m.body ? `<div>${esc(m.body)}</div>` : ""}<div class="t">${me ? "" : esc(nameOf(m.sender)) + " · "}${esc(fmtT(m.created_at))}</div></div>`;
+  }).join("") : '<p class="mut">Aún no hay mensajes. Rompe el hielo.</p>'}</div><div class="chatpad"></div>`;
+}
+function claudePrompt(from) {
+  const t = today(), ids = [S.user.id, partnerId()].filter(Boolean);
+  const data = ids.map((id) => {
+    const hs = habitsOf(id), rows = [];
+    for (let d = from; d <= t; d = addD(d, 1)) {
+      const dd = logOf(id, d) || {};
+      rows.push(`${d} (día ${dayN(d)}): ` + hs.map((h) => `${h.name}=${h.kind === "check" ? (done(id, d, h) ? "sí" : "no") : val(id, d, h) + (h.unit ? " " + h.unit : "")}`).join(", ") + (dd.mood ? ` | ánimo ${dd.mood}/5` : "") + (dd.note ? ` | nota: ${dd.note}` : ""));
+    }
+    const s = streak(id);
+    return `PERSONA: ${nameOf(id)}\nObjetivo: ${S.profiles[id]?.goal || "(sin escribir)"}\nHábitos: ${hs.map((h) => h.kind === "check" ? `${h.name} (sí/no)` : `${h.name} (meta ${h.target} ${h.unit}/día)`).join("; ") || "ninguno"}\nRacha actual ${s.cur}, mejor ${s.best}\nRegistro:\n${rows.join("\n")}`;
+  }).join("\n\n");
+  return `Eres el entrenador de dos amigos que hacen un reto de ${total()} días para sacar su máximo potencial. Hoy es el día ${dayN()}. Escribe en español de España, tono cercano, directo y motivador pero honesto. Texto plano, sin markdown. Máximo 300 palabras.
+
+1. Una frase de veredicto general.
+2. Para cada persona: qué ha mejorado (con números), dónde falla y un consejo concreto.
+3. Cara a cara: quién va mejor en qué.
+4. Un mini reto para los dos para los próximos días.
+
+Periodo: ${from} a ${t}.
+
+DATOS:
+${data}`;
+}
+function vProg() {
+  const ids = [S.user.id, partnerId()].filter(Boolean), T = total(), t = today(), past = Math.max(0, Math.min(T, dayN(t)));
+  let h = banner() + `<h2>Progreso</h2><div class="grid2">`;
+  for (const id of ids) {
+    const cells = Array.from({ length: T }, (_, i) => { const d = addD(S.ch.start_date, i); if (d > t) return "<i></i>"; const p = pct(id, d); return `<i class="${d === t ? "f" : ""}" title="${d} · ${Math.round(p * 100)}%" style="background:${p > 0 ? `color-mix(in srgb,var(--acc) ${20 + p * 80}%,var(--card))` : "var(--line)"}"></i>`; });
+    const ps = Array.from({ length: past }, (_, i) => pct(id, addD(S.ch.start_date, i)));
+    const full = ps.filter((p) => p >= 1).length, avg = past ? ps.reduce((a, b) => a + b, 0) / past : 0, s = streak(id);
+    h += `<div class="card"><h3>${esc(nameOf(id))}</h3><div class="stats"><div><div class="stat">${full}</div><div class="mut">días perfectos</div></div><div><div class="stat">${Math.round(avg * 100)}%</div><div class="mut">cumplimiento</div></div><div><div class="stat">${s.best}</div><div class="mut">mejor racha</div></div></div><div class="heat">${cells.join("")}</div>`;
+    for (const hb of habitsOf(id).filter((x) => x.kind !== "check")) {
+      const days = Array.from({ length: T }, (_, i) => addD(S.ch.start_date, i)), vals = days.map((d) => (d <= t ? val(id, d, hb) : 0));
+      const mx = Math.max(Number(hb.target || 1), ...vals), sum = vals.reduce((a, b) => a + b, 0);
+      h += `<div style="margin-top:12px"><div class="row"><b>${esc(hb.name)}</b><span class="sp"></span><span class="mut">total ${esc(+sum.toFixed(1))} ${esc(hb.unit)}</span></div><div class="bars">${vals.map((v, i) => `<i class="${v ? "" : "z"}" title="${days[i]}: ${v}" style="height:${Math.max(3, (v / mx) * 100)}%"></i>`).join("")}</div></div>`;
+    }
+    h += "</div>";
+  }
+  h += `</div><h2>Informes con Claude</h2><div class="card"><p class="mut" style="margin-top:0">Gratis con vuestra cuenta de Claude: copia los datos, pégalos en Claude y guarda aquí la respuesta para tener el registro de vuestras mejoras.</p>
+  <div class="row"><select id="repKind" style="flex:1;min-width:170px"><option value="7">Última semana</option><option value="all">Todo el reto</option></select><button class="b" data-act="copyprompt">1 · Copiar datos</button></div>
+  <p style="margin:10px 0"><a href="https://claude.ai/new" target="_blank" rel="noopener">2 · Abrir Claude y pegar</a></p>
+  <textarea id="repText" placeholder="3 · Pega aquí la respuesta de Claude"></textarea><button class="p" data-act="saverep" style="margin-top:10px">Guardar informe</button></div>`;
+  h += S.reports.length ? [...S.reports].reverse().map((r) => `<div class="card"><div class="row"><b>${esc(r.title)}</b><span class="sp"></span><span class="mut">${esc(fmtT(r.created_at))}</span></div><div class="rep">${esc(r.body)}</div></div>`).join("") : '<p class="mut">Aún no hay informes.</p>';
+  return h;
+}
+function vHab() {
+  const hs = habitsOf(S.user.id), me = S.profiles[S.user.id] || {};
+  const pushTxt = { on: "Activadas en este móvil ✓", off: "Desactivadas", denied: "Bloqueadas: actívalas en los ajustes del móvil", "ios-browser": "En iPhone, primero añade la app a la pantalla de inicio", unsupported: "Este navegador no las admite" }[pushHint] || "…";
+  return banner() + `<h2>Mis hábitos</h2><div class="card">${hs.length ? hs.map((h) => `<div class="hb"><span class="ck ${h.kind === "check" ? "" : "on"}" aria-hidden="true">${h.kind === "check" ? "✓" : "#"}</span><div><b>${esc(h.name)}</b><div class="mut">${h.kind === "check" ? "Sí / no cada día" : `Meta diaria: ${esc(h.target)} ${esc(h.unit)}`}${h.why ? " · " + esc(h.why) : ""}</div></div><button data-act="edith" data-h="${h.id}">Editar</button></div>`).join("") : '<p class="mut">Sin hábitos todavía.</p>'}
+  <button class="p" data-act="newh" style="margin-top:10px">+ Añadir hábito</button></div>
+  <h2>Notificaciones</h2><div class="card"><p style="margin-top:0">${esc(pushTxt)}</p>${pushHint === "off" ? '<button class="b" data-act="push">Activar notificaciones</button>' : ""}${pushHint === "on" ? '<button data-act="testpush">Probar</button>' : ""}</div>
+  <h2>Mi perfil</h2><div class="card form"><label>Tu nombre<input id="pName" value="${esc(me.name || "")}" maxlength="30"></label><label>Qué quieres conseguir en estos ${total()} días<textarea id="pGoal">${esc(me.goal || "")}</textarea></label><button data-act="saveme">Guardar</button></div>
+  <h2>El reto</h2><div class="card form"><div>Código para invitar: <b>${esc(S.ch.code)}</b></div><label>Nombre del reto<input id="cTitle" value="${esc(S.ch.title)}" maxlength="40"></label><label>Fecha de inicio<input type="date" id="cStart" value="${esc(S.ch.start_date)}"></label><div class="grid2" style="gap:12px"><label>Duración (días)<input type="number" id="cDays" min="7" max="365" value="${total()}"></label><label>Revisión cada (días)<input type="number" id="cBlock" min="1" max="120" value="${block()}"></label></div><button data-act="savecfg">Guardar</button></div>
+  <p style="margin:24px 0"><button class="link" data-act="logout">Cerrar sesión</button></p>`;
+}
+function vAuth() {
+  const up = S.authMode === "signup";
+  return `<div class="center"><form class="card form" id="authF" style="width:min(100%,440px)"><h2 style="margin-top:0">${up ? "Crea tu cuenta" : "Entra"}</h2>
+  ${up ? '<label>Tu nombre<input id="aName" required maxlength="30" autocomplete="given-name"></label>' : ""}
+  <label>Email<input id="aEmail" type="email" required autocomplete="email"></label>
+  <label>Contraseña<input id="aPass" type="password" required minlength="6" autocomplete="${up ? "new-password" : "current-password"}"></label>
+  <button class="p" type="submit">${up ? "Crear cuenta" : "Entrar"}</button>
+  <button type="button" class="link" data-act="authmode">${up ? "Ya tengo cuenta" : "No tengo cuenta"}</button></form></div>`;
+}
+function vStart() {
+  return `<div class="wrap"><h2>Empezar</h2><div class="grid2"><form class="card form" id="createF"><h3>Crear el reto</h3>
+  <label>Nombre<input id="nTitle" value="Reto 30 días" maxlength="40"></label><label>Fecha de inicio<input type="date" id="nStart" value="${today()}"></label>
+  <div class="grid2" style="gap:12px"><label>Duración<input type="number" id="nDays" value="30" min="7" max="365"></label><label>Revisión cada<input type="number" id="nBlock" value="7" min="1" max="120"></label></div>
+  <button class="p" type="submit">Crear y obtener código</button></form>
+  <form class="card form" id="joinF"><h3>Unirme con un código</h3><label>Código que te ha pasado tu compañero<input id="jCode" required maxlength="6" style="text-transform:uppercase;letter-spacing:.2em;font-weight:700"></label><button class="b" type="submit">Unirme</button></form></div>
+  <p><button class="link" data-act="logout">Cerrar sesión</button></p></div>`;
+}
+
+let pending = false;
+function render() {
+  const v = $("#view"), ae = document.activeElement;
+  if (ae && v.contains(ae) && /INPUT|TEXTAREA|SELECT/.test(ae.tagName)) { pending = true; if (S.ch) { header(); nav(); } return; }
+  pending = false; header();
+  const inApp = !!(S.user && S.ch);
+  $("#nav").classList.toggle("hide", !inApp);
+  $("#compose").classList.toggle("hide", !(inApp && S.tab === "chat"));
+  if (!S.user) { v.innerHTML = vAuth(); return; }
+  if (!S.ready) { v.innerHTML = '<p class="mut" style="margin-top:20px">Cargando…</p>'; return; }
+  if (!S.ch) { v.innerHTML = vStart(); return; }
+  nav();
+  v.innerHTML = { hoy: vHoy, duo: vDuo, chat: vChat, prog: vProg, hab: vHab }[S.tab]();
+  if (S.tab === "chat") { scrollTo(0, document.body.scrollHeight); markSeen(); }
+}
+document.addEventListener("focusout", () => setTimeout(() => { if (pending) render(); }, 0));
+
+/* ================= diálogos ================= */
+function habitDialog(h) {
+  const e = h || { kind: "num", unit: "min", target: 30 }, d = $("#dlg");
+  d.innerHTML = `<form class="form" id="hF"><h2 style="margin:0">${h ? "Editar hábito" : "Nuevo hábito"}</h2>
+  <label>Hábito<input id="hN" required maxlength="40" value="${esc(e.name || "")}" placeholder="Leer, correr, estudiar, gym…"></label>
+  <label>Cómo lo mides<select id="hK"><option value="num" ${e.kind !== "check" ? "selected" : ""}>Con una cantidad (min, km, páginas…)</option><option value="check" ${e.kind === "check" ? "selected" : ""}>Hecho / no hecho</option></select></label>
+  <div class="grid2" id="hNum" style="gap:12px"><label>Meta diaria<input id="hT" type="number" step="any" min="0" value="${esc(e.target ?? "")}"></label><label>Unidad<input id="hU" list="units" value="${esc(e.unit || "")}"></label></div>
+  <datalist id="units"><option>min</option><option>km</option><option>páginas</option><option>horas</option><option>veces</option><option>litros</option><option>pasos</option></datalist>
+  <label>Por qué (opcional)<input id="hW" maxlength="80" value="${esc(e.why || "")}" placeholder="Para recordártelo cuando cueste"></label>
+  <div class="row">${h ? '<button type="button" id="hDel">Quitar</button>' : ""}<span class="sp"></span><button type="button" id="hX">Cancelar</button><button class="p" type="submit">Guardar</button></div></form>`;
+  const sync = () => $("#hNum").classList.toggle("hide", $("#hK").value === "check"); sync(); $("#hK").onchange = sync;
+  $("#hX").onclick = () => d.close();
+  if (h) $("#hDel").onclick = async () => { const { error } = await sb.from("habits").update({ archived: true }).eq("id", h.id); if (error) return fail(error); h.archived = true; d.close(); render(); toast("Hábito quitado (su historial se conserva)"); };
+  $("#hF").onsubmit = async (ev) => {
+    ev.preventDefault();
+    const row = { name: $("#hN").value.trim(), kind: $("#hK").value, target: Number($("#hT").value) || 1, unit: $("#hK").value === "check" ? "" : $("#hU").value.trim(), why: $("#hW").value.trim() };
+    if (!row.name) return;
+    const q = h ? sb.from("habits").update(row).eq("id", h.id).select().single()
+      : sb.from("habits").insert({ ...row, challenge_id: S.ch.id, from_date: S.ch.start_date > today() ? S.ch.start_date : today(), sort: habitsOf(S.user.id).length }).select().single();
+    const { data, error } = await q; if (error) return fail(error);
+    upsertBy(S.habits, data); d.close(); render();
+  };
+  d.showModal();
+}
+function proofDialog() {
+  const hs = habitsOf(S.user.id, S.date), d = $("#dlg");
+  d.innerHTML = `<form class="form" id="pF"><h2 style="margin:0">Subir prueba</h2><label>De qué hábito<select id="pH"><option value="">General</option>${hs.map((h) => `<option>${esc(h.name)}</option>`).join("")}</select></label><label>Foto o vídeo<input type="file" id="pFile" accept="image/*,video/*" required></label><label>Comentario<input id="pT" placeholder="Opcional"></label><p class="mut" id="pS" style="margin:0"></p><div class="row"><span class="sp"></span><button type="button" id="pX">Cancelar</button><button class="p" type="submit">Subir</button></div></form>`;
+  $("#pX").onclick = () => d.close();
+  $("#pF").onsubmit = async (ev) => {
+    ev.preventDefault(); const f = $("#pFile").files[0]; if (!f) return;
+    ev.submitter && (ev.submitter.disabled = true); $("#pS").textContent = "Subiendo…";
+    const r = await upload(f); if (!r) { $("#pS").textContent = "No se pudo subir."; ev.submitter && (ev.submitter.disabled = false); return; }
+    await send($("#pT").value, { ...r, habit: $("#pH").value || null, kind: "proof" }); d.close(); toast("Prueba enviada 📷");
+  };
+  d.showModal();
+}
+
+/* ================= eventos ================= */
+document.addEventListener("click", async (e) => {
+  const tb = e.target.closest("[data-tab]");
+  if (tb) { S.tab = tb.dataset.tab; history.replaceState(null, "", "#" + S.tab); pending = false; document.activeElement?.blur?.(); render(); if (S.tab !== "chat") scrollTo(0, 0); return; }
+  const b = e.target.closest("[data-act]"); if (!b) return;
+  const a = b.dataset.act, hid = b.dataset.h, h = S.habits.find((x) => x.id === hid), me = S.user?.id;
+  if (a === "tog" && h) saveDay(S.date, { vals: { [hid]: done(me, S.date, h) ? 0 : 1 } });
+  if ((a === "inc" || a === "dec") && h) { const st = h.unit === "km" ? 0.5 : h.unit === "min" ? 5 : 1; saveDay(S.date, { vals: { [hid]: Math.max(0, +(val(me, S.date, h) + (a === "inc" ? st : -st)).toFixed(2)) } }); }
+  if (a === "prev") { S.date = addD(S.date, -1); render(); }
+  if (a === "next") { S.date = addD(S.date, 1); render(); }
+  if (a === "mood") saveDay(S.date, { mood: Number(b.dataset.m) });
+  if (a === "savenote") { saveDay(S.date, { note: $("#note").value.trim() }); toast("Nota guardada"); }
+  if (a === "proof") proofDialog();
+  if (a === "newh") habitDialog();
+  if (a === "edith" && h) habitDialog(h);
+  if (a === "seen") { await markSeen(); render(); }
+  if (a === "nudge") { await send(b.dataset.t, { kind: "nudge" }); toast("Toque enviado 👊"); }
+  if (a === "nudgec") { const v = $("#nudgeIn").value.trim(); if (v) { $("#nudgeIn").value = ""; await send(v, { kind: "nudge" }); toast("Toque enviado 👊"); } }
+  if (a === "push") enablePush();
+  if (a === "testpush") { const { data, error } = await sb.functions.invoke("notify", { body: { test: true } }); toast(error ? "La función notify no responde: revisa el README" : data?.sent ? "Enviada: debería llegarte en unos segundos" : "No hay suscripción guardada: vuelve a activarlas"); }
+  if (a === "copycode") { try { await navigator.clipboard.writeText(`Únete a mi reto de 30 días: ${location.origin + location.pathname}\nCódigo: ${S.ch.code}`); toast("Copiado"); } catch { toast("Código: " + S.ch.code); } }
+  if (a === "copyprompt") { const k = $("#repKind").value, from = k === "7" ? (addD(today(), -6) < S.ch.start_date ? S.ch.start_date : addD(today(), -6)) : S.ch.start_date; try { await navigator.clipboard.writeText(claudePrompt(from)); toast("Copiado. Ahora pégalo en Claude."); } catch { toast("No se pudo copiar"); } }
+  if (a === "saverep") { const t = $("#repText").value.trim(); if (!t) return; const k = $("#repKind").value; const { data, error } = await sb.from("reports").insert({ challenge_id: S.ch.id, title: (k === "7" ? "Semana" : "Reto completo") + ` · día ${dayN()}`, body: t }).select().single(); if (error) return fail(error); upsertBy(S.reports, data); $("#repText").value = ""; render(); toast("Informe guardado"); }
+  if (a === "saveme") { const n = $("#pName").value.trim(); if (!n) return; const { error } = await sb.from("profiles").upsert({ id: me, name: n, goal: $("#pGoal").value.trim() }); if (error) return fail(error); S.profiles[me] = { ...S.profiles[me], name: n, goal: $("#pGoal").value.trim() }; render(); toast("Guardado"); }
+  if (a === "savecfg") { const st = $("#cStart").value; if (!st) return; const row = { title: $("#cTitle").value.trim() || "Reto 30 días", start_date: st, days: Math.max(7, Number($("#cDays").value) || 30), block: Math.max(1, Number($("#cBlock").value) || 7) }; const { error } = await sb.from("challenges").update(row).eq("id", S.ch.id); if (error) return fail(error); Object.assign(S.ch, row); render(); toast("Guardado"); }
+  if (a === "authmode") { S.authMode = S.authMode === "signup" ? "login" : "signup"; render(); }
+  if (a === "logout") { await sb.auth.signOut(); }
+});
+document.addEventListener("change", (e) => {
+  const i = e.target;
+  if (i.matches("input[data-h]")) saveDay(S.date, { vals: { [i.dataset.h]: Math.max(0, Number(String(i.value).replace(",", ".")) || 0) } });
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.matches("input[data-h]")) e.target.blur(); });
+document.addEventListener("submit", async (e) => {
+  const f = e.target; if (!["authF", "createF", "joinF"].includes(f.id)) return;
+  e.preventDefault(); const btn = f.querySelector('button[type="submit"]'); btn.disabled = true;
+  try {
+    if (f.id === "authF") {
+      const email = $("#aEmail").value.trim(), password = $("#aPass").value;
+      const r = S.authMode === "signup" ? await sb.auth.signUp({ email, password, options: { data: { name: $("#aName").value.trim() } } }) : await sb.auth.signInWithPassword({ email, password });
+      if (r.error) throw r.error;
+      if (!r.data.session) toast("Revisa tu email para confirmar la cuenta y luego entra.");
+    }
+    if (f.id === "createF") {
+      const { error } = await sb.rpc("create_challenge", { p_title: $("#nTitle").value, p_start: $("#nStart").value || today(), p_days: Number($("#nDays").value) || 30, p_block: Number($("#nBlock").value) || 7 });
+      if (error) throw error; S.tab = "hab"; await loadAll();
+    }
+    if (f.id === "joinF") {
+      const { error } = await sb.rpc("join_challenge", { p_code: $("#jCode").value });
+      if (error) throw error; S.tab = "hab"; await loadAll(); toast("¡Dentro! Añade tus hábitos.");
+    }
+  } catch (err) { toast(err.message === "Invalid login credentials" ? "Email o contraseña incorrectos" : err.message); }
+  finally { if (document.body.contains(btn)) btn.disabled = false; }
+});
+$("#send").onclick = () => { const i = $("#msgIn"); const v = i.value; i.value = ""; send(v); i.focus(); };
+$("#msgIn").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); $("#send").click(); } };
+$("#attach").onclick = () => $("#file").click();
+$("#file").onchange = async (e) => { const f = e.target.files[0]; e.target.value = ""; if (!f) return; toast("Subiendo…"); const r = await upload(f); if (r) { const t = $("#msgIn").value; $("#msgIn").value = ""; send(t, r); } };
+addEventListener("hashchange", () => { const t = location.hash.slice(1); if (TABS.some(([k]) => k === t) && t !== S.tab) { S.tab = t; render(); } });
+
+/* ================= arranque ================= */
+sb.auth.onAuthStateChange((_ev, session) => {
+  const uid = session?.user?.id || null;
+  if (uid === S.user?.id) return;
+  S.user = session?.user || null; S.ready = false; S.ch = null;
+  if (chan) { sb.removeChannel(chan); chan = null; }
+  render();
+  if (S.user) setTimeout(async () => { await loadAll(); pushHint = await pushState().catch(() => "unsupported"); refreshPush(); render(); }, 0);
+});
+setInterval(() => { if (S.ch && !pending && S.tab !== "chat") { const t = today(); if (S._t && S._t !== t) { if (S.date === S._t) S.date = t; render(); } S._t = t; } }, 60000);
+render();

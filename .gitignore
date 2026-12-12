@@ -1,0 +1,7 @@
+CLAVES-SECRETAS-NO-SUBIR.txt
+supabase/cron.sql
+supabase/migrations/*cron*.sql
+supabase/.temp/
+supabase/.branches/
+.env
+.DS_Store
