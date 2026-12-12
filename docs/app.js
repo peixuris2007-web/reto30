@@ -483,6 +483,7 @@ function vHab() {
   const pushTxt = { on: "Activadas en este móvil ✓", off: "Desactivadas", denied: "Bloqueadas: actívalas en los ajustes del móvil", "ios-browser": "En iPhone, primero añade la app a la pantalla de inicio", unsupported: "Este navegador no las admite" }[pushHint] || "…";
   return banner() + `<h2>Mis hábitos</h2><div class="card">${hs.length ? hs.map((h) => `<div class="hb"><span class="ck ${h.kind === "check" ? "" : "on"}" aria-hidden="true">${h.kind === "check" ? "✓" : "#"}</span><div><b>${esc(h.name)}</b><div class="mut">${h.kind === "check" ? "Sí / no cada día" : `Meta diaria: ${esc(h.target)} ${esc(h.unit)}`}${h.why ? " · " + esc(h.why) : ""}</div></div><button data-act="edith" data-h="${h.id}">Editar</button></div>`).join("") : '<p class="mut">Sin hábitos todavía.</p>'}
   <button class="p" data-act="newh" style="margin-top:10px">+ Añadir hábito</button></div>
+  <h2>Apariencia</h2><div class="card"><div class="chips" style="margin:0" role="group" aria-label="Tema">${[["auto", "Automático"], ["claro", "Claro"], ["oscuro", "Oscuro"]].map(([k, l]) => `<button data-act="theme" data-t="${k}" class="${tema() === k ? "sel" : ""}" aria-pressed="${tema() === k}">${l}</button>`).join("")}</div>${tema() === "auto" ? '<p class="mut" style="margin:8px 0 0">Sigue el modo claro u oscuro del móvil.</p>' : ""}</div>
   <h2>Notificaciones</h2><div class="card"><p style="margin-top:0">${esc(pushTxt)}</p>${pushHint === "off" ? '<button class="b" data-act="push">Activar notificaciones</button>' : ""}${pushHint === "on" ? '<button data-act="testpush">Probar</button>' : ""}</div>
   <h2>Mi perfil</h2><div class="card form"><label>Tu nombre<input id="pName" value="${esc(me.name || "")}" maxlength="30"></label><label>Qué quieres conseguir en estos ${total()} días<textarea id="pGoal">${esc(me.goal || "")}</textarea></label><button data-act="saveme">Guardar</button></div>
   <h2>El reto</h2><div class="card form"><div>Código para invitar: <b>${esc(S.ch.code)}</b></div><label>Nombre del reto<input id="cTitle" value="${esc(S.ch.title)}" maxlength="40"></label><label>Fecha de inicio<input type="date" id="cStart" value="${esc(S.ch.start_date)}"></label><div class="grid2" style="gap:12px"><label>Duración (días)<input type="number" id="cDays" min="7" max="365" value="${total()}"></label><label>Revisión cada (días)<input type="number" id="cBlock" min="1" max="120" value="${block()}"></label></div><button data-act="savecfg">Guardar</button></div>
@@ -505,6 +506,10 @@ function vStart() {
   <form class="card form" id="joinF"><h3>Unirme con un código</h3><label>Código que te ha pasado tu compañero<input id="jCode" required maxlength="6" style="text-transform:uppercase;letter-spacing:.2em;font-weight:700"></label><button class="b" type="submit">Unirme</button></form></div>
   <p><button class="link" data-act="logout">Cerrar sesión</button></p></div>`;
 }
+
+/* ---- tema: automático, claro u oscuro (se guarda en cada móvil) ---- */
+const tema = () => { try { return localStorage.getItem("tema") || "oscuro"; } catch { return "oscuro"; } };
+function setTema(t) { try { localStorage.setItem("tema", t); } catch {} document.documentElement.style.colorScheme = { claro: "light", auto: "light dark" }[t] || "dark"; }
 
 let pending = false;
 function render() {
@@ -603,6 +608,7 @@ document.addEventListener("click", async (e) => {
   if (a === "nudge") { await send(b.dataset.t, { kind: "nudge" }); toast("Toque enviado 👊"); }
   if (a === "nudgec") { const v = $("#nudgeIn").value.trim(); if (v) { $("#nudgeIn").value = ""; await send(v, { kind: "nudge" }); toast("Toque enviado 👊"); } }
   if (a === "push") enablePush();
+  if (a === "theme") { setTema(b.dataset.t); render(); }
   if (a === "testpush") { const { data, error } = await sb.functions.invoke("notify", { body: { test: true } }); toast(error ? "La función notify no responde: revisa el README" : data?.sent ? "Enviada: debería llegarte en unos segundos" : "No hay suscripción guardada: vuelve a activarlas"); }
   if (a === "copycode") { try { await navigator.clipboard.writeText(`Únete a mi reto de ${total()} días: ${location.origin + location.pathname}\nCódigo: ${S.ch.code}`); toast("Copiado"); } catch { toast("Código: " + S.ch.code); } }
   if (a === "copyprompt") { const k = $("#repKind").value, from = k === "7" ? (addD(today(), -6) < S.ch.start_date ? S.ch.start_date : addD(today(), -6)) : S.ch.start_date; try { await navigator.clipboard.writeText(claudePrompt(from)); toast("Copiado. Ahora pégalo en Claude."); } catch { toast("No se pudo copiar"); } }
