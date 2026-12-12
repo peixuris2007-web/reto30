@@ -255,6 +255,14 @@ function vHoy() {
   let h = banner();
   if (pushHint === "off" || pushHint === "ios-browser") h += `<div class="card" style="margin-top:16px"><b>Activa las notificaciones</b><p class="mut" style="margin:4px 0 10px">${pushHint === "ios-browser" ? "En iPhone: botón Compartir → “Añadir a pantalla de inicio”, y abre la app desde el icono." : "Para enterarte de los toques, el chat y los recordatorios."}</p>${pushHint === "off" ? '<button class="b" data-act="push">Activar notificaciones</button>' : ""}</div>`;
   h += `<div class="datenav"><button data-act="prev" ${d > S.ch.start_date ? "" : "disabled"} aria-label="Día anterior">‹</button><h2>${d === today() ? "Hoy" : esc(fmtDay(d))}${dayN(d) >= 1 ? ` · día ${dayN(d)}` : ""}</h2><button data-act="next" ${d < today() ? "" : "disabled"} aria-label="Día siguiente">›</button></div>`;
+  const prox = habitsOf(S.user.id).filter((x) => x.from_date > d);
+  if (!hs.length && (d < S.ch.start_date || prox.length)) {
+    const ini = d < S.ch.start_date ? S.ch.start_date : prox.map((x) => x.from_date).sort()[0];
+    const cuando = ini === addD(today(), 1) ? "mañana" : "el " + fmtDay(ini);
+    const tit = d < S.ch.start_date ? `El reto empieza ${cuando}` : `Tus hábitos empiezan ${cuando}`;
+    const lista = prox.length ? `<p class="mut">Ya tienes ${prox.length === 1 ? "listo 1 hábito" : `listos ${prox.length} hábitos`}: ${prox.map((x) => esc(x.name)).join(", ")}. Aparecerán aquí ese día.</p>` : `<p class="mut">Mientras tanto, prepara tu lista de hábitos.</p>`;
+    return h + `<div class="card"><h3>${esc(tit)}</h3>${lista}<button class="${prox.length ? "b" : "p"}" data-act="newh">${prox.length ? "+ Añadir otro hábito" : "Añadir mi primer hábito"}</button></div>`;
+  }
   if (!hs.length) return h + `<div class="card"><h3>Aún no tienes hábitos</h3><p class="mut">Haz tu lista inicial: qué quieres conseguir y cómo lo vas a medir.</p><button class="p" data-act="newh">Añadir mi primer hábito</button></div>`;
   h += `<div class="card">${hs.map((x) => habitRow(S.user.id, d, x, true)).join("")}</div>`;
   h += `<div class="card"><h3>Cómo ha ido el día</h3><div class="chips">${["😵", "😕", "😐", "🙂", "🔥"].map((e, i) => `<button data-act="mood" data-m="${i + 1}" class="${dd.mood === i + 1 ? "sel" : ""}" aria-label="Ánimo ${i + 1}">${e}</button>`).join("")}</div>
