@@ -70,7 +70,7 @@ Deno.serve(async (req) => {
         if (n >= 1 && n <= 6) {
           const ws = addD(today, -dow), end = addD(c.start_date, c.days - 1);
           const a = [fromOf(h), c.start_date, ws].sort()[2], b = [end, addD(ws, 6)].sort()[0];
-          const avail = a <= b ? daysBetween(a, b) + 1 : 0, goal = Math.min(avail, Math.ceil((n * avail) / 7));
+          const avail = a <= b ? daysBetween(a, b) + 1 : 0, goal = Math.max(0, avail - (7 - n));
           let before = 0;
           for (let x = a; x < today; x = addD(x, 1)) if (doneOn(h, x)) before++;
           const need = goal - before, left = today <= b ? daysBetween(today, b) + 1 : 0;

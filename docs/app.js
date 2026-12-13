@@ -54,12 +54,13 @@ const listOf = (id, date) => habitsOf(id).filter((h) => fromOf(h) <= date && (pw
 const logOf = (id, date) => S.logs[id + "_" + date];
 const val = (id, date, h) => Number(logOf(id, date)?.vals?.[h.id] || 0);
 const done = (id, date, h) => (h.kind === "check" ? val(id, date, h) >= 1 : val(id, date, h) >= Number(h.target || 1));
-// Semana de lunes a domingo. Meta = N días (proporcional si la semana está a medias por el inicio o el final del reto).
+// Semana de lunes a domingo con 7 - N días libres. Meta = N días; si la semana está a medias (inicio o final del reto),
+// los días libres se descuentan primero: una semana de 1 día con «4 por semana» queda libre.
 // Un día sin hacerlo no cuenta como fallo mientras queden días para llegar; si ya no quedan, cuenta (y si se hace, también).
 function wk(id, h, d) {
   const n = pwOf(h), ws = addD(d, -dowOf(d)), end = addD(S.ch.start_date, total() - 1);
   const a = [fromOf(h), S.ch.start_date, ws].sort()[2], b = [end, addD(ws, 6)].sort()[0];
-  const avail = a <= b ? diff(a, b) + 1 : 0, goal = Math.min(avail, Math.ceil((n * avail) / 7));
+  const avail = a <= b ? diff(a, b) + 1 : 0, goal = Math.max(0, avail - (7 - n));
   let before = 0;
   for (let x = a; x < d; x = addD(x, 1)) if (done(id, x, h)) before++;
   const left = d <= b ? diff(d, b) + 1 : 0, need = goal - before, hoy = done(id, d, h);
@@ -374,7 +375,7 @@ function banner() {
 let pushHint = null;
 function habitRow(id, date, h, mine) {
   const v = val(id, date, h), ok = done(id, date, h), w = pwOf(h) ? wk(id, h, date) : null, past = date < today() && (!w || w.counts);
-  const wTxt = w ? ` <span class="mut">· ${w.hechas}/${w.goal} esta semana${w.met ? " ✓" : ""}</span>` : "";
+  const wTxt = !w ? "" : ` <span class="mut">· ${w.goal ? `${w.hechas}/${w.goal} esta semana${w.met ? " ✓" : ""}` : "semana corta, libre"}</span>`;
   if (h.kind === "check") {
     return `<div class="hb"><button class="ck ${ok ? "on" : !mine && past ? "no" : ""}" ${mine ? `data-act="tog" data-h="${h.id}"` : "disabled"} aria-label="${esc(h.name)}">${ok ? "✓" : !mine && past ? "✕" : ""}</button><div><b>${esc(h.name)}</b>${h.at ? ` <span class="mut">${esc(h.at)}</span>` : ""}${wTxt}${h.why ? `<div class="mut">${esc(h.why)}</div>` : ""}</div><span></span></div>`;
   }
