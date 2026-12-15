@@ -44,10 +44,10 @@ const pwOf = (h) => { const n = Number(h.per_week); return n >= 1 && n <= 6 ? n 
 const daysOf = (h) => (!pwOf(h) && Array.isArray(h.days) && h.days.length && h.days.length < 7 ? h.days.map(Number).sort() : null);
 const sched = (h, d) => { const ds = daysOf(h); return !ds || ds.includes(dowOf(d)); };
 const daysTxt = (h) => { if (pwOf(h)) return `${pwOf(h)} ${pwOf(h) === 1 ? "día" : "días"} a la semana`; const ds = daysOf(h); if (!ds) return "todos los días"; const k = ds.join(""); return k === "01234" ? "de lunes a viernes" : k === "56" ? "fines de semana" : ds.map((d) => DIASL[d]).join(", "); };
-const habitSum = (h) => (h.kind === "check" ? "Sí / no" : `Meta: ${h.target} ${h.unit}`) + " · " + daysTxt(h) + (h.at ? " · " + h.at : "");
+const habitSum = (h) => h.kind === "goal" ? `Meta general: ${fmtN(h.target)} ${h.unit} al final del reto` : (h.kind === "check" ? "Sí / no" : `Meta: ${h.target} ${h.unit}`) + " · " + daysTxt(h) + (h.at ? " · " + h.at : "");
 // Con fecha: solo los hábitos que cuentan ese día (los que tocan y los semanales que ya no se pueden dejar).
 const habitsOf = (id, date) => S.habits
-  .filter((h) => h.owner === id && !h.archived && (!date || (fromOf(h) <= date && toca(id, h, date))))
+  .filter((h) => h.owner === id && !h.archived && h.kind !== "goal" && (!date || (fromOf(h) <= date && toca(id, h, date))))
   .sort((a, b) => a.sort - b.sort || a.created_at.localeCompare(b.created_at));
 // Para enseñar en «Hoy»: también los semanales que ese día son opcionales.
 const listOf = (id, date) => habitsOf(id).filter((h) => fromOf(h) <= date && (pwOf(h) || sched(h, date)));
@@ -66,9 +66,28 @@ function wk(id, h, d) {
   const left = d <= b ? diff(d, b) + 1 : 0, need = goal - before, hoy = done(id, d, h);
   return { n, goal, hechas: before + (hoy ? 1 : 0), met: need <= 0, counts: need > 0 && (hoy || need >= left) };
 }
+// ---- Metas generales (kind "goal"): una cifra que se apunta cuando se quiere (seguidores…) y una meta para el final.
+const goalsOf = (id) => S.habits.filter((h) => h.owner === id && !h.archived && h.kind === "goal").sort((a, b) => a.sort - b.sort || a.created_at.localeCompare(b.created_at));
+const fmtN = (n) => Number(n || 0).toLocaleString("es-ES", { maximumFractionDigits: 1 });
+// Admite «12.500», «12 500», «12,5k» o «1,2M».
+const numIn = (v) => { let t = String(v ?? "").trim().toLowerCase().replace(/\s/g, ""), m = 1; if (t.endsWith("k")) { m = 1e3; t = t.slice(0, -1); } else if (t.endsWith("m")) { m = 1e6; t = t.slice(0, -1); } if (m > 1 || /\.\d{3}(\D|$)/.test(t)) t = m > 1 ? t.replace(",", ".") : t.replace(/\./g, "").replace(",", "."); else t = t.replace(",", "."); return Math.max(0, (Number(t) || 0) * m); };
+// La última cifra apuntada ese día o antes.
+const goalVal = (id, h, d) => { for (let x = d; x >= S.ch.start_date; x = addD(x, -1)) { const v = logOf(id, x)?.vals?.[h.id]; if (v !== undefined && v !== null && Number(v) > 0) return { v: Number(v), day: x }; } return { v: 0, day: null }; };
+function goalsCard(id, d, mine) {
+  const gs = goalsOf(id); if (!gs.length) return "";
+  const end = addD(S.ch.start_date, total() - 1);
+  return `<div class="card"><h3>${mine ? "Mis metas" : "Sus metas"}</h3>${gs.map((g) => {
+    const t = Number(g.target || 0), { v, day } = goalVal(id, g, d), hoyV = logOf(id, d)?.vals?.[g.id], f = t ? Math.min(1, v / t) : 0;
+    const left = Math.max(0, diff(d, end)), falta = Math.max(0, t - v);
+    const ritmo = v >= t ? "¡Meta conseguida! 🎉" : left ? `Faltan ${fmtN(falta)}: unos ${fmtN(Math.ceil(falta / left))} al día` : `Faltan ${fmtN(falta)}`;
+    const ult = day && day !== d ? ` · último dato: ${esc(fmtDay(day))}` : "";
+    return `<div class="hb"><span class="ck ${v >= t ? "on" : ""}" aria-hidden="true">🎯</span><div><b>${esc(g.name)}</b> <span class="mut">${esc(fmtN(v))} / ${esc(fmtN(t))} ${esc(g.unit)}</span><div class="bar"><i class="${v >= t ? "full" : ""}" style="width:${f * 100}%"></i></div><div class="mut">${esc(ritmo)} · meta el ${esc(fmtDay(end))}${ult}</div></div>
+    ${mine ? `<div class="num"><input inputmode="decimal" data-h="${g.id}" value="${hoyV ? esc(fmtN(hoyV)) : ""}" placeholder="${v ? esc(fmtN(v)) : "0"}" aria-label="${esc(g.name)} hoy" style="width:6.5em"></div>` : `<span class="pill">${Math.round(f * 100)}%</span>`}</div>`;
+  }).join("")}</div>`;
+}
 const toca = (id, h, d) => (pwOf(h) ? wk(id, h, d).counts : sched(h, d));
 // Día de descanso: ya tiene hábitos en marcha, pero ninguno toca ese día. No rompe la racha.
-const restDay = (id, d) => !habitsOf(id, d).length && S.habits.some((h) => h.owner === id && !h.archived && fromOf(h) <= d);
+const restDay = (id, d) => !habitsOf(id, d).length && S.habits.some((h) => h.owner === id && !h.archived && h.kind !== "goal" && fromOf(h) <= d);
 const pct = (id, date) => { const hs = habitsOf(id, date); return hs.length ? hs.filter((h) => done(id, date, h)).length / hs.length : 0; };
 const dayN = (d = today()) => (S.ch ? diff(S.ch.start_date, d) + 1 : 0);
 const total = () => Number(S.ch?.days || 30);
@@ -388,17 +407,17 @@ function vHoy() {
   let h = banner();
   if (pushHint === "off" || pushHint === "ios-browser") h += `<div class="card" style="margin-top:16px"><b>Activa las notificaciones</b><p class="mut" style="margin:4px 0 10px">${pushHint === "ios-browser" ? "En iPhone: botón Compartir → “Añadir a pantalla de inicio”, y abre la app desde el icono." : "Para enterarte de los toques, el chat y los recordatorios."}</p>${pushHint === "off" ? '<button class="b" data-act="push">Activar notificaciones</button>' : ""}</div>`;
   h += `<div class="datenav"><button data-act="prev" ${d > S.ch.start_date ? "" : "disabled"} aria-label="Día anterior">‹</button><h2>${d === today() ? "Hoy" : esc(fmtDay(d))}${dayN(d) >= 1 ? ` · día ${dayN(d)}` : ""}</h2><button data-act="next" ${d < today() ? "" : "disabled"} aria-label="Día siguiente">›</button></div>`;
-  const prox = habitsOf(S.user.id).filter((x) => fromOf(x) > d);
-  if (!hs.length && restDay(S.user.id, d)) return h + `<div class="card"><h3>${d === today() ? "Hoy" : "Este día"} descansas</h3><p class="mut" style="margin-bottom:0">Ningún hábito toca los ${DIASL[dowOf(d)]}. Lo cambias en cada hábito o en la Semana.</p></div>`;
+  const prox = habitsOf(S.user.id).filter((x) => fromOf(x) > d), gc = goalsCard(S.user.id, d, true);
+  if (!hs.length && restDay(S.user.id, d)) return h + gc + `<div class="card"><h3>${d === today() ? "Hoy" : "Este día"} descansas</h3><p class="mut" style="margin-bottom:0">Ningún hábito toca los ${DIASL[dowOf(d)]}. Lo cambias en cada hábito o en la Semana.</p></div>`;
   if (!hs.length && (d < S.ch.start_date || prox.length)) {
     const ini = d < S.ch.start_date ? S.ch.start_date : prox.map(fromOf).sort()[0];
     const cuando = ini === addD(today(), 1) ? "mañana" : "el " + fmtDay(ini);
     const tit = d < S.ch.start_date ? `El reto empieza ${cuando}` : `Tus hábitos empiezan ${cuando}`;
     const lista = prox.length ? `<p class="mut">Ya tienes ${prox.length === 1 ? "listo 1 hábito" : `listos ${prox.length} hábitos`}: ${prox.map((x) => esc(x.name)).join(", ")}. Aparecerán aquí ese día.</p>` : `<p class="mut">Mientras tanto, prepara tu lista de hábitos.</p>`;
-    return h + `<div class="card"><h3>${esc(tit)}</h3>${lista}<button class="${prox.length ? "b" : "p"}" data-act="newh">${prox.length ? "+ Añadir otro hábito" : "Añadir mi primer hábito"}</button></div>`;
+    return h + gc + `<div class="card"><h3>${esc(tit)}</h3>${lista}<button class="${prox.length ? "b" : "p"}" data-act="newh">${prox.length ? "+ Añadir otro hábito" : "Añadir mi primer hábito"}</button></div>`;
   }
-  if (!hs.length) return h + `<div class="card"><h3>Aún no tienes hábitos</h3><p class="mut">Haz tu lista inicial: qué quieres conseguir y cómo lo vas a medir.</p><button class="p" data-act="newh">Añadir mi primer hábito</button></div>`;
-  h += `<div class="card">${hs.map((x) => habitRow(S.user.id, d, x, true)).join("")}</div>`;
+  if (!hs.length) return h + gc + `<div class="card"><h3>Aún no tienes hábitos</h3><p class="mut">Haz tu lista inicial: qué quieres conseguir y cómo lo vas a medir.</p><button class="p" data-act="newh">Añadir mi primer hábito</button></div>`;
+  h += `<div class="card">${hs.map((x) => habitRow(S.user.id, d, x, true)).join("")}</div>` + gc;
   h += `<div class="card"><h3>Cómo ha ido el día</h3><div class="chips">${["😵", "😕", "😐", "🙂", "🔥"].map((e, i) => `<button data-act="mood" data-m="${i + 1}" class="${dd.mood === i + 1 ? "sel" : ""}" aria-label="Ánimo ${i + 1}">${e}</button>`).join("")}</div>
   <textarea id="note" placeholder="Notas del día: qué ha costado, qué ha salido bien…">${esc(dd.note || "")}</textarea>
   <div class="row" style="margin-top:10px"><button data-act="savenote">Guardar nota</button><span class="sp"></span><button class="b" data-act="proof">📷 Subir prueba</button></div></div>`;
@@ -425,6 +444,7 @@ function vDuo() {
     : !all.length ? '<p class="mut">Aún no ha puesto hábitos.</p>'
     : restDay(p, t) ? '<p class="mut">Hoy le toca descanso.</p>'
     : `<p class="mut">Sus hábitos empiezan el ${esc(fmtDay(fut.map(fromOf).sort()[0]))}.</p>`;
+  h += goalsCard(p, t, false);
   h += `<div class="card">${hoyTxt}${pdd.note ? `<p class="mut" style="margin-bottom:0">“${esc(pdd.note)}”</p>` : ""}</div>`;
   if (all.length) h += `<div class="card"><div class="row"><h3 style="margin:0" class="sp">Sus hábitos</h3>${S.planOK ? '<button class="link" data-act="semp">Ver su semana</button>' : ""}</div>${all.map((x) => `<div class="hbl"><b>${esc(x.name)}</b><div class="mut">${esc(habitSum(x))}${fromOf(x) > t ? " · empieza el " + esc(fmtDay(fromOf(x))) : ""}${x.why ? " · " + esc(x.why) : ""}</div></div>`).join("")}</div>`;
   if (missedY.length) h += `<div class="card" style="border:2px solid var(--acc)"><h3>Ayer se saltó: ${missedY.map((x) => esc(x.name)).join(", ")}</h3><p class="mut" style="margin:0">Dale un toque: le llegará una notificación.</p></div>`;
@@ -570,6 +590,11 @@ function vProg() {
       const mx = Math.max(Number(hb.target || 1), ...vals), sum = vals.reduce((a, b) => a + b, 0);
       h += `<div style="margin-top:12px"><div class="row"><b>${esc(hb.name)}</b><span class="sp"></span><span class="mut">total ${esc(+sum.toFixed(1))} ${esc(hb.unit)}</span></div><div class="bars">${vals.map((v, i) => `<i class="${v ? "" : "z"}" title="${days[i]}: ${v}" style="height:${Math.max(3, (v / mx) * 100)}%"></i>`).join("")}</div></div>`;
     }
+    for (const g of goalsOf(id)) {
+      const days = Array.from({ length: T }, (_, i) => addD(S.ch.start_date, i)), gt = Number(g.target || 0);
+      const vals = days.map((d) => (d <= t ? goalVal(id, g, d).v : 0)), mx = Math.max(gt || 1, ...vals), cur = goalVal(id, g, t).v;
+      h += `<div style="margin-top:12px"><div class="row"><b>🎯 ${esc(g.name)}</b><span class="sp"></span><span class="mut">${esc(fmtN(cur))} de ${esc(fmtN(gt))} ${esc(g.unit)}</span></div><div class="bars">${vals.map((v, i) => `<i class="${v ? "" : "z"}" title="${days[i]}: ${fmtN(v)}" style="height:${Math.max(3, (v / mx) * 100)}%"></i>`).join("")}</div></div>`;
+    }
     h += "</div>";
   }
   h += `</div><h2>Informes con Claude</h2><div class="card"><p class="mut" style="margin-top:0">Gratis con vuestra cuenta de Claude: copia los datos, pégalos en Claude y guarda aquí la respuesta para tener el registro de vuestras mejoras.</p>
@@ -580,10 +605,10 @@ function vProg() {
   return h;
 }
 function vHab() {
-  const hs = habitsOf(S.user.id), me = S.profiles[S.user.id] || {};
+  const hs = [...habitsOf(S.user.id), ...goalsOf(S.user.id)], me = S.profiles[S.user.id] || {};
   const pushTxt = { on: "Activadas en este móvil ✓", off: "Desactivadas", denied: "Bloqueadas: actívalas en los ajustes del móvil", "ios-browser": "En iPhone, primero añade la app a la pantalla de inicio", unsupported: "Este navegador no las admite" }[pushHint] || "…";
-  return banner() + `<h2>Mis hábitos</h2><div class="card">${hs.length ? hs.map((h) => `<div class="hb"><span class="ck ${h.kind === "check" ? "" : "on"}" aria-hidden="true">${h.kind === "check" ? "✓" : "#"}</span><div><b>${esc(h.name)}</b><div class="mut">${esc(habitSum(h))}${h.why ? " · " + esc(h.why) : ""}</div></div><button data-act="edith" data-h="${h.id}">Editar</button></div>`).join("") : '<p class="mut">Sin hábitos todavía.</p>'}
-  <div class="row" style="margin-top:10px"><button class="p" data-act="newh">+ Añadir hábito</button><button class="b" data-tab="sem">Montar mi semana</button></div></div>
+  return banner() + `<h2>Mis hábitos</h2><div class="card">${hs.length ? hs.map((h) => `<div class="hb"><span class="ck" aria-hidden="true">${h.kind === "goal" ? "🎯" : "✓"}</span><div><b>${esc(h.name)}</b><div class="mut">${esc(habitSum(h))}${h.why ? " · " + esc(h.why) : ""}</div></div><button data-act="edith" data-h="${h.id}">Editar</button></div>`).join("") : '<p class="mut">Sin hábitos todavía.</p>'}
+  <div class="row" style="margin-top:10px"><button class="p" data-act="newh">+ Añadir hábito o meta</button><button class="b" data-tab="sem">Montar mi semana</button></div></div>
   <h2>Apariencia</h2><div class="card"><div class="chips" style="margin:0" role="group" aria-label="Tema">${[["auto", "Automático"], ["claro", "Claro"], ["oscuro", "Oscuro"]].map(([k, l]) => `<button data-act="theme" data-t="${k}" class="${tema() === k ? "sel" : ""}" aria-pressed="${tema() === k}">${l}</button>`).join("")}</div>${tema() === "auto" ? '<p class="mut" style="margin:8px 0 0">Sigue el modo claro u oscuro del móvil.</p>' : ""}</div>
   <h2>Notificaciones</h2><div class="card"><p style="margin-top:0">${esc(pushTxt)}</p>${pushHint === "off" ? '<button class="b" data-act="push">Activar notificaciones</button>' : ""}${pushHint === "on" ? '<button data-act="testpush">Probar</button>' : ""}</div>
   <h2>Mi perfil</h2><div class="card form"><label>Tu nombre<input id="pName" value="${esc(me.name || "")}" maxlength="30"></label><label>Qué quieres conseguir en estos ${total()} días<textarea id="pGoal">${esc(me.goal || "")}</textarea></label><button data-act="saveme">Guardar</button></div>
@@ -868,14 +893,14 @@ function habitDialog(h) {
   const e = h || { kind: "num", unit: "min", target: 30 }, d = $("#dlg");
   d.innerHTML = `<form class="form" id="hF"><h2 style="margin:0">${h ? "Editar hábito" : "Nuevo hábito"}</h2>
   <label>Hábito<input id="hN" required maxlength="40" value="${esc(e.name || "")}" placeholder="Leer, correr, estudiar, gym…"></label>
-  <label>Cómo lo mides<select id="hK"><option value="num" ${e.kind !== "check" ? "selected" : ""}>Con una cantidad (min, km, páginas…)</option><option value="check" ${e.kind === "check" ? "selected" : ""}>Hecho / no hecho</option></select></label>
-  <div class="grid2" id="hNum" style="gap:12px"><label>Meta diaria<input id="hT" type="number" step="any" min="0" value="${esc(e.target ?? "")}"></label><label>Unidad<input id="hU" list="units" value="${esc(e.unit || "")}"></label></div>
-  <datalist id="units"><option>min</option><option>km</option><option>páginas</option><option>horas</option><option>veces</option><option>litros</option><option>pasos</option></datalist>
-  ${S.daysOK ? `<label>Cuántos días a la semana<select id="hP">${[7, 6, 5, 4, 3, 2, 1].map((n) => `<option value="${n}" ${(pwOf(e) || 7) === n ? "selected" : ""}>${n === 7 ? "Todos los días" : `${n} ${n === 1 ? "día" : "días"} a la semana`}</option>`).join("")}</select></label>
-  <label>Hora (opcional)<input id="hA" type="time" step="900" value="${esc(e.at || "")}"></label>` : ""}
+  <label>Cómo lo mides<select id="hK"><option value="num" ${e.kind !== "check" ? "selected" : ""}>Con una cantidad (min, km, páginas…)</option><option value="check" ${e.kind === "check" ? "selected" : ""}>Hecho / no hecho</option><option value="goal" ${e.kind === "goal" ? "selected" : ""}>Meta general (apuntas la cifra, no cuenta para el día)</option></select></label>
+  <div class="grid2" id="hNum" style="gap:12px"><label><span id="hTl">Meta diaria</span><input id="hT" type="number" step="any" min="0" value="${esc(e.target ?? "")}"></label><label>Unidad<input id="hU" list="units" value="${esc(e.unit || "")}"></label></div>
+  <datalist id="units"><option>min</option><option>km</option><option>páginas</option><option>horas</option><option>veces</option><option>litros</option><option>pasos</option><option>seguidores</option><option>€</option></datalist>
+  ${S.daysOK ? `<label id="hPl">Cuántos días a la semana<select id="hP">${[7, 6, 5, 4, 3, 2, 1].map((n) => `<option value="${n}" ${(pwOf(e) || 7) === n ? "selected" : ""}>${n === 7 ? "Todos los días" : `${n} ${n === 1 ? "día" : "días"} a la semana`}</option>`).join("")}</select></label>
+  <label id="hAl">Hora (opcional)<input id="hA" type="time" step="900" value="${esc(e.at || "")}"></label>` : ""}
   <label>Por qué (opcional)<input id="hW" maxlength="80" value="${esc(e.why || "")}" placeholder="Para recordártelo cuando cueste"></label>
   <div class="row">${h ? '<button type="button" id="hDel">Quitar</button>' : ""}<span class="sp"></span><button type="button" id="hX">Cancelar</button><button class="p" type="submit">Guardar</button></div></form>`;
-  const sync = () => $("#hNum").classList.toggle("hide", $("#hK").value === "check"); sync(); $("#hK").onchange = sync;
+  const sync = () => { const k = $("#hK").value; $("#hNum").classList.toggle("hide", k === "check"); $("#hTl").textContent = k === "goal" ? "Meta al final del reto" : "Meta diaria"; ["#hPl", "#hAl"].forEach((x) => $(x)?.classList.toggle("hide", k === "goal")); if (k === "goal" && !$("#hU").value) $("#hU").value = "seguidores"; }; sync(); $("#hK").onchange = sync;
   $("#hX").onclick = () => d.close();
   if (h) $("#hDel").onclick = async () => { const { error } = await sb.from("habits").update({ archived: true }).eq("id", h.id); if (error) return fail(error); h.archived = true; if (S.planOK) { await sb.from("blocks").delete().eq("habit_id", h.id); S.blocks = S.blocks.filter((b) => b.habit_id !== h.id); } d.close(); render(); toast("Hábito quitado (su historial se conserva)"); };
   $("#hF").onsubmit = async (ev) => {
@@ -884,7 +909,7 @@ function habitDialog(h) {
     if (!row.name) return;
     if (S.daysOK) {
       const n = Number($("#hP").value) || 7;
-      row.per_week = n >= 7 ? null : n; row.days = null; row.at = $("#hA").value || null;
+      row.per_week = n >= 7 || row.kind === "goal" ? null : n; row.days = null; row.at = row.kind === "goal" ? null : $("#hA").value || null;
     }
     const oldAt = h?.at || null;
     const q = h ? sb.from("habits").update(row).eq("id", h.id).select().single()
@@ -984,7 +1009,7 @@ document.addEventListener("click", async (e) => {
 });
 document.addEventListener("change", (e) => {
   const i = e.target;
-  if (i.matches("input[data-h]")) saveDay(S.date, { vals: { [i.dataset.h]: Math.max(0, Number(String(i.value).replace(",", ".")) || 0) } });
+  if (i.matches("input[data-h]")) { const g = S.habits.find((x) => x.id === i.dataset.h)?.kind === "goal"; saveDay(S.date, { vals: { [i.dataset.h]: g ? numIn(i.value) : Math.max(0, Number(String(i.value).replace(",", ".")) || 0) } }); }
 });
 document.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.matches("input[data-h]")) { e.target.blur(); setTimeout(() => { if (pending) render(); }, 0); } });
 document.addEventListener("submit", async (e) => {

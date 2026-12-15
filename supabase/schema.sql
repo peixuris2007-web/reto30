@@ -287,3 +287,8 @@ alter table public.habits add constraint habits_per_week_check check (per_week i
 -- Los hábitos que tenían días concretos pasan a «N días por semana».
 update public.habits set per_week = array_length(days, 1), days = null
   where days is not null and array_length(days, 1) between 1 and 6 and per_week is null;
+
+-- Metas generales (p. ej. seguidores de Instagram): se apunta la cifra del día y se compara con la meta del final.
+-- No cuentan para completar el día ni para la racha. Se puede ejecutar más de una vez.
+alter table public.habits drop constraint if exists habits_kind_check;
+alter table public.habits add constraint habits_kind_check check (kind in ('num','check','goal'));

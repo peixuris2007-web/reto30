@@ -78,7 +78,7 @@ Deno.serve(async (req) => {
         }
         return !Array.isArray(h.days) || !h.days.length || h.days.map(Number).includes(dow);
       };
-      const mine = (hs ?? []).filter((h) => h.owner === m.user_id && fromOf(h) <= today && toca(h));
+      const mine = (hs ?? []).filter((h) => h.owner === m.user_id && h.kind !== "goal" && fromOf(h) <= today && toca(h));
       if (!mine.length) continue;
       const missing = mine.filter((h) => !doneOn(h, today));
       if (!missing.length) continue;
