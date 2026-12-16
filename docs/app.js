@@ -428,7 +428,9 @@ function media(m) {
   if (g) return `<img class="gifm" src="${esc(g)}" alt="GIF">`;
   if (!m.media_path) return "";
   const url = S.urls[m.media_path];
-  if (!url) return `<div class="mut">Cargando ${m.media_type?.startsWith("video") ? "vídeo" : "foto"}…</div>`;
+  const au = m.media_type?.startsWith("audio");
+  if (!url) return `<div class="mut">Cargando ${au ? "audio" : m.media_type?.startsWith("video") ? "vídeo" : "foto"}…</div>`;
+  if (au) return `<audio class="aud" src="${esc(url)}" controls preload="metadata"></audio>`;
   return m.media_type?.startsWith("video") ? `<video src="${esc(url)}" controls playsinline preload="metadata"></video>` : `<img src="${esc(url)}" alt="Prueba" loading="lazy">`;
 }
 function vDuo() {
@@ -436,7 +438,7 @@ function vDuo() {
   if (!p) return banner() + `<h2>Invita a tu compañero</h2><div class="card"><p style="margin-top:0">Pásale el enlace de la app y este código para que se una:</p><div class="code">${esc(S.ch.code)}</div><button data-act="copycode" style="margin-top:10px">Copiar invitación</button></div>`;
   const t = today(), hs = listOf(p, t), y = addD(t, -1);
   const missedY = y >= S.ch.start_date ? habitsOf(p, y).filter((h) => !done(p, y, h)) : [], missedT = habitsOf(p, t).filter((h) => !done(p, t, h));
-  const pdd = logOf(p, t) || {}, proofs = S.msgs.filter((m) => m.sender === p && m.media_path).slice(-6).reverse();
+  const pdd = logOf(p, t) || {}, proofs = S.msgs.filter((m) => m.sender === p && m.media_path && !m.media_type?.startsWith("audio")).slice(-6).reverse();
   let h = banner() + `<h2>${esc(nameOf(p))} hoy</h2>`;
   if (S.profiles[p]?.goal) h += `<div class="card"><span class="mut">Su objetivo</span><div><b>${esc(S.profiles[p].goal)}</b></div></div>`;
   const all = habitsOf(p), fut = all.filter((x) => fromOf(x) > t);
@@ -1033,10 +1035,48 @@ document.addEventListener("submit", async (e) => {
   } catch (err) { toast(err.message === "Invalid login credentials" ? "Email o contraseña incorrectos" : err.message); }
   finally { if (document.body.contains(btn)) btn.disabled = false; }
 });
-$("#send").onclick = () => { const i = $("#msgIn"); const v = i.value; i.value = ""; send(v); i.focus(); };
+$("#send").onclick = () => { if (rec.mr) return stopRec(true); const i = $("#msgIn"); const v = i.value; i.value = ""; micUI(); send(v); i.focus(); };
 $("#msgIn").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); $("#send").click(); } };
 $("#attach").onclick = () => $("#file").click();
 $("#gifBtn").onclick = () => gifDialog();
+
+/* ---- notas de voz: tocar 🎤 para grabar, ✕ para descartar, ➤ para enviar ---- */
+const rec = { mr: null, chunks: [], t0: 0, timer: 0, keep: false };
+const micMime = () => ["audio/mp4", "audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus"].find((t) => window.MediaRecorder?.isTypeSupported?.(t)) || "";
+function micUI() {
+  const on = !!rec.mr, txt = $("#msgIn").value.trim() !== "";
+  $("#compose").classList.toggle("recording", on);
+  $("#mic").classList.toggle("hide", on || txt);
+  $("#send").classList.toggle("hide", !on && !txt);
+  if (on) { const s = Math.floor((Date.now() - rec.t0) / 1000); $("#recT").textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; }
+}
+async function startRec() {
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) return toast("Este navegador no deja grabar audio.");
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  catch { return toast("Sin permiso para el micrófono. Actívalo en los ajustes del navegador."); }
+  const type = micMime();
+  const mr = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+  Object.assign(rec, { mr, chunks: [], t0: Date.now(), keep: false });
+  mr.ondataavailable = (e) => { if (e.data?.size) rec.chunks.push(e.data); };
+  mr.onstop = () => {
+    stream.getTracks().forEach((t) => t.stop());
+    clearInterval(rec.timer); rec.mr = null; micUI();
+    const secs = (Date.now() - rec.t0) / 1000;
+    if (!rec.keep) return;
+    if (secs < 1) return toast("Audio demasiado corto");
+    const mime = (mr.mimeType || type || "audio/webm").split(";")[0];
+    const ext = mime.includes("mp4") ? "m4a" : mime.includes("ogg") ? "ogg" : "webm";
+    sendFile(new File(rec.chunks, `audio.${ext}`, { type: mime }));
+  };
+  mr.start(250);
+  rec.timer = setInterval(() => { micUI(); if (Date.now() - rec.t0 > 5 * 60 * 1000) stopRec(true); }, 250);
+  micUI();
+}
+function stopRec(keep) { if (!rec.mr) return; rec.keep = keep; rec.mr.stop(); }
+$("#mic").onclick = () => startRec();
+$("#recX").onclick = () => stopRec(false);
+$("#msgIn").addEventListener("input", micUI);
 // Cerrar la foto ampliada: con la ✕, tocando fuera, con Escape o con el botón atrás del móvil.
 function closeLb() {
   if (!S.lb) return Promise.resolve();
@@ -1047,10 +1087,11 @@ function closeLb() {
 $("#lb").addEventListener("click", (e) => { if (e.target.id === "lb" || e.target.closest("#lbX")) closeLb(); });
 addEventListener("keydown", (e) => { if (e.key === "Escape") closeLb(); });
 addEventListener("popstate", () => { if (S.lb) { S.lb = null; lightbox(); } });
-async function sendFile(f) { if (!f) return; toast("Subiendo…"); const r = await upload(f); if (r) { const t = $("#msgIn").value; $("#msgIn").value = ""; send(t, r); } }
+async function sendFile(f) { if (!f) return; toast("Subiendo…"); const r = await upload(f); if (r) { const t = $("#msgIn").value; $("#msgIn").value = ""; micUI(); send(t, r); } }
 $("#file").onchange = $("#gifFile").onchange = (e) => { const f = e.target.files[0]; e.target.value = ""; sendFile(f); };
 // Pegar una imagen o GIF en la caja de texto también lo envía.
 $("#msgIn").addEventListener("paste", (e) => { const f = [...(e.clipboardData?.files || [])].find((x) => x.type.startsWith("image/")); if (f) { e.preventDefault(); sendFile(f); } });
+micUI();
 addEventListener("hashchange", () => { const t = location.hash.slice(1); if (TABS.some(([k]) => k === t) && t !== S.tab) { S.tab = t; render(); } });
 
 /* ================= arranque ================= */

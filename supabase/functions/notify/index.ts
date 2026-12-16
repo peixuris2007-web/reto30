@@ -59,7 +59,7 @@ Deno.serve(async (req) => {
 
   const text = m.media_type === "gif" ? "" : (m.body ?? "").slice(0, 140);
   const gif = m.media_type === "gif" || m.media_type === "image/gif";
-  const media = gif ? "🎞️ GIF" : m.media_type?.startsWith("video") ? "🎥 Vídeo" : m.media_path ? "📷 Foto" : "";
+  const media = gif ? "🎞️ GIF" : m.media_type?.startsWith("audio") ? "🎤 Audio" : m.media_type?.startsWith("video") ? "🎥 Vídeo" : m.media_path ? "📷 Foto" : "";
   const p =
     m.kind === "nudge" ? { title: `👊 ${name} te ha dado un toque`, body: text } :
     m.kind === "proof" ? { title: `📷 ${name} ha subido una prueba${m.habit ? " de " + m.habit : ""}`, body: text || media } :

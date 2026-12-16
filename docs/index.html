@@ -124,6 +124,13 @@ nav .badge{position:absolute;top:6px;left:55%;background:var(--acc);color:#fff;b
 .compose .wrap{display:flex;gap:8px}
 .compose button{flex:none}
 .compose #msgIn{flex:1;min-width:0}
+.compose #recX,.compose #recBox{display:none}
+.compose.recording #recX{display:block}
+.compose.recording #recBox{display:flex;flex:1;align-items:center;gap:8px;font-weight:700}
+.compose.recording #attach,.compose.recording #gifBtn,.compose.recording #msgIn{display:none}
+#recBox .dot{width:10px;height:10px;border-radius:50%;background:#e5484d;animation:recblink 1s infinite}
+@keyframes recblink{50%{opacity:.25}}
+.m audio.aud{display:block;width:min(260px,70vw);height:40px;margin:4px 0}
 @media (max-width:380px){.compose .wrap{gap:6px;padding:0 10px}.compose #attach{padding:0 11px}.compose #gifBtn{padding:0 8px!important}.compose #send{padding:0 12px}}
 .chatpad{height:70px}
 .rep{white-space:pre-wrap}
@@ -217,6 +224,9 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
   <button id="attach" aria-label="Adjuntar foto o vídeo">📎</button>
   <button id="gifBtn" aria-label="Enviar un GIF" style="font-weight:800;font-size:13px;padding:0 10px">GIF</button>
   <input id="msgIn" placeholder="Escribe algo…" autocomplete="off" enterkeyhint="send">
+  <button id="recX" aria-label="Descartar audio">✕</button>
+  <div id="recBox"><span class="dot"></span>Grabando <span id="recT">0:00</span></div>
+  <button id="mic" aria-label="Grabar audio">🎤</button>
   <button class="p" id="send">Enviar</button>
   <input type="file" id="file" accept="image/*,video/*" class="hide">
   <input type="file" id="gifFile" accept="image/gif" class="hide">
