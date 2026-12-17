@@ -14,7 +14,7 @@ const diff = (a, b) => Math.round((parse(b) - parse(a)) / 864e5);
 const today = () => ymd(new Date());
 const fmtDay = (s) => parse(s).toLocaleDateString("es-ES", { weekday: "long", day: "numeric", month: "long" });
 const fmtT = (ts) => { const d = new Date(ts); return (ymd(d) === today() ? "" : d.toLocaleDateString("es-ES", { day: "numeric", month: "short" }) + " ") + pad(d.getHours()) + ":" + pad(d.getMinutes()); };
-const CACHE_V = "v23";
+const CACHE_V = "v24";
 const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
 const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
@@ -27,7 +27,7 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catc
 
 const S = {
   user: null, ch: null, members: [], profiles: {}, habits: [], logs: {}, msgs: [], reports: [], urls: {}, durs: {}, up: [],
-  reacts: [], reactOK: false, blocks: [], planOK: false, daysOK: false, semWho: null, pick: null, stick: true, lb: null, fresh: null,
+  reacts: [], reactOK: false, blocks: [], planOK: false, daysOK: false, semWho: null, pick: null, stick: true, lb: null, fresh: null, reply: null, show: 60,
   tab: ["hoy", "sem", "duo", "chat", "mural", "prog", "hab"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "hoy",
   date: today(), ready: false, authMode: "signup",
 };
@@ -111,6 +111,8 @@ const fail = (e, what = "guardar") => { console.error(e); toast(`No se pudo ${wh
 
 /* ================= datos ================= */
 let chan;
+// Lo que ya he leído no vuelve a salir como nuevo si llega una fila atrasada.
+function keepSeen(prev) { const m = myMember(); if (m && prev && prev > (m.seen_at || "")) m.seen_at = prev; }
 async function loadAll() {
   const { data: mem, error } = await sb.from("members").select("challenge_id").eq("user_id", S.user.id).order("joined_at", { ascending: false }).limit(1);
   if (error) return fail(error, "cargar");
@@ -127,7 +129,8 @@ async function loadAll() {
   ]);
   const err = [c, ms, hs, ls, msgs, reps, pins].find((r) => r.error);
   if (err) return fail(err.error, "cargar");
-  S.ch = c.data; S.members = ms.data; S.habits = hs.data; S.reports = reps.data;
+  const seen0 = myMember()?.seen_at;
+  S.ch = c.data; S.members = ms.data; keepSeen(seen0); S.habits = hs.data; S.reports = reps.data;
   S.logs = Object.fromEntries(ls.data.map((l) => [l.owner + "_" + l.day, l]));
   S.msgs = [...msgs.data.reverse(), ...pins.data].sort((a, b) => a.created_at.localeCompare(b.created_at));
   // Reacciones aparte: si la tabla aún no existe, la app sigue funcionando sin ellas.
@@ -152,24 +155,24 @@ function subscribe(cid) {
   if (chan) sb.removeChannel(chan);
   const f = `challenge_id=eq.${cid}`;
   chan = sb.channel("reto-" + cid)
-    .on("postgres_changes", { event: "*", schema: "public", table: "habits", filter: f }, (p) => { if (p.new?.id) upsertBy(S.habits, p.new); render(); })
-    .on("postgres_changes", { event: "*", schema: "public", table: "logs", filter: f }, (p) => { if (p.new?.owner) { const k = p.new.owner + "_" + p.new.day; if (p.new.owner !== S.user.id || !pendingWrites[k]) S.logs[k] = p.new; } render(); })
-    .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages", filter: f }, (p) => { upsertBy(S.msgs, p.new); S.msgs.sort((a, b) => a.created_at.localeCompare(b.created_at)); if (p.new.kind === "pin" && p.new.sender !== S.user.id) { S.fresh = p.new.id; setTimeout(() => { if (S.fresh === p.new.id) S.fresh = null; }, 4000); } render(); signMedia(); })
-    .on("postgres_changes", { event: "DELETE", schema: "public", table: "messages" }, (p) => { const n = S.msgs.length; S.msgs = S.msgs.filter((m) => m.id !== p.old?.id); if (S.msgs.length !== n) render(); })
-    .on("postgres_changes", { event: "INSERT", schema: "public", table: "reports", filter: f }, (p) => { upsertBy(S.reports, p.new); render(); })
-    .on("postgres_changes", { event: "*", schema: "public", table: "members", filter: f }, async (p) => { if (p.new?.user_id) upsertBy(S.members, p.new, "user_id"); await loadProfiles(); render(); })
-    .on("postgres_changes", { event: "UPDATE", schema: "public", table: "challenges", filter: `id=eq.${cid}` }, (p) => { S.ch = p.new; render(); })
-    .on("postgres_changes", { event: "UPDATE", schema: "public", table: "profiles" }, (p) => { if (S.profiles[p.new.id]) S.profiles[p.new.id] = p.new; render(); });
+    .on("postgres_changes", { event: "*", schema: "public", table: "habits", filter: f }, (p) => { if (p.new?.id) upsertBy(S.habits, p.new); soon(); })
+    .on("postgres_changes", { event: "*", schema: "public", table: "logs", filter: f }, (p) => { if (p.new?.owner) { const k = p.new.owner + "_" + p.new.day; if (p.new.owner !== S.user.id || !pendingWrites[k]) S.logs[k] = p.new; } soon(); })
+    .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages", filter: f }, (p) => { upsertBy(S.msgs, p.new); S.msgs.sort((a, b) => a.created_at.localeCompare(b.created_at)); if (p.new.kind === "pin" && p.new.sender !== S.user.id) { S.fresh = p.new.id; setTimeout(() => { if (S.fresh === p.new.id) S.fresh = null; }, 4000); } soon(); signMedia(); })
+    .on("postgres_changes", { event: "DELETE", schema: "public", table: "messages" }, (p) => { const n = S.msgs.length; S.msgs = S.msgs.filter((m) => m.id !== p.old?.id); if (S.msgs.length !== n) soon(); })
+    .on("postgres_changes", { event: "INSERT", schema: "public", table: "reports", filter: f }, (p) => { upsertBy(S.reports, p.new); soon(); })
+    .on("postgres_changes", { event: "*", schema: "public", table: "members", filter: f }, async (p) => { const prev = myMember()?.seen_at; if (p.new?.user_id) { upsertBy(S.members, p.new, "user_id"); keepSeen(prev); if (!S.profiles[p.new.user_id]) await loadProfiles(); } soon(); })
+    .on("postgres_changes", { event: "UPDATE", schema: "public", table: "challenges", filter: `id=eq.${cid}` }, (p) => { S.ch = p.new; soon(); })
+    .on("postgres_changes", { event: "UPDATE", schema: "public", table: "profiles" }, (p) => { if (S.profiles[p.new.id]) S.profiles[p.new.id] = p.new; soon(); });
   if (S.reactOK) {
-    chan.on("postgres_changes", { event: "INSERT", schema: "public", table: "reactions", filter: f }, (p) => { setReact(p.new); render(); })
-      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "reactions", filter: f }, (p) => { setReact(p.new); render(); })
+    chan.on("postgres_changes", { event: "INSERT", schema: "public", table: "reactions", filter: f }, (p) => { setReact(p.new); soon(); })
+      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "reactions", filter: f }, (p) => { setReact(p.new); soon(); })
       // Los borrados no se pueden filtrar: llegan con el id y se quita si está en la lista.
-      .on("postgres_changes", { event: "DELETE", schema: "public", table: "reactions" }, (p) => { const n = S.reacts.length; S.reacts = S.reacts.filter((r) => r.id !== p.old?.id); if (S.reacts.length !== n) render(); });
+      .on("postgres_changes", { event: "DELETE", schema: "public", table: "reactions" }, (p) => { const n = S.reacts.length; S.reacts = S.reacts.filter((r) => r.id !== p.old?.id); if (S.reacts.length !== n) soon(); });
   }
   if (S.planOK) {
-    chan.on("postgres_changes", { event: "INSERT", schema: "public", table: "blocks", filter: f }, (p) => { upsertBy(S.blocks, p.new); render(); })
-      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "blocks", filter: f }, (p) => { upsertBy(S.blocks, p.new); render(); })
-      .on("postgres_changes", { event: "DELETE", schema: "public", table: "blocks" }, (p) => { const n = S.blocks.length; S.blocks = S.blocks.filter((b) => b.id !== p.old?.id); if (S.blocks.length !== n) render(); });
+    chan.on("postgres_changes", { event: "INSERT", schema: "public", table: "blocks", filter: f }, (p) => { upsertBy(S.blocks, p.new); soon(); })
+      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "blocks", filter: f }, (p) => { upsertBy(S.blocks, p.new); soon(); })
+      .on("postgres_changes", { event: "DELETE", schema: "public", table: "blocks" }, (p) => { const n = S.blocks.length; S.blocks = S.blocks.filter((b) => b.id !== p.old?.id); if (S.blocks.length !== n) soon(); });
   }
   chan.subscribe();
   chan.cid = cid;
@@ -189,6 +192,27 @@ async function signMedia() {
   try { localStorage.setItem(UK, JSON.stringify(keep)); } catch { /* sin sitio: se vuelven a firmar */ }
   render(); readDurs();
 }
+// Vídeos en un formato que este móvil no abre (HEVC del iPhone): si hay una copia compatible, «h264-<nombre>.mp4» en la carpeta de cualquiera de los dos, se usa esa.
+const copies = {};
+function compat(path) {
+  return copies[path] ||= (async () => {
+    const f = path.split("/").pop().replace(/\.\w+$/, ""), c = [S.user.id, partnerId()].filter(Boolean).map((u) => `${S.ch.id}/${u}/h264-${f}.mp4`);
+    const { data, error } = await sb.storage.from("media").createSignedUrls(c, 60 * 60 * 24 * 7);
+    if (error) throw error;
+    const url = data?.find((d) => d.signedUrl)?.signedUrl || "";
+    if (url) {
+      S.urls[path] = url; const keep = urlStore(); keep[path] = [url, Date.now() + 7 * 864e5];
+      try { localStorage.setItem(UK, JSON.stringify(keep)); } catch { /* sin sitio: se vuelve a buscar */ }
+      render();
+    } else delete copies[path]; // aún no hay copia: se volverá a mirar
+    return url;
+  })().catch(() => { delete copies[path]; return ""; });
+}
+const badTile = (e) => {
+  const v = e.target; if (v.tagName !== "VIDEO" || (e.type === "loadedmetadata" && v.videoWidth)) return;
+  const m = S.msgs.find((x) => x.id === v.closest(".mth[data-mid]")?.dataset.mid); if (m?.media_path) compat(m.media_path);
+};
+for (const ev of ["error", "loadedmetadata"]) document.addEventListener(ev, badTile, true);
 
 /* ---- guardar el día (una escritura a la vez por día) ---- */
 const pendingWrites = {}, chains = {};
@@ -213,12 +237,38 @@ async function send(body, extra = {}, up = null) {
   body = (body || "").trim();
   if (!body && !extra.media_path) return;
   S.stick = true;
-  const { data, error } = await sb.from("messages").insert({ challenge_id: S.ch.id, body, kind: "msg", ...extra }).select().single();
+  let { data, error } = await sb.from("messages").insert({ challenge_id: S.ch.id, body, kind: "msg", ...extra }).select().single();
+  if (error?.code === "23505" && extra.id) ({ data, error } = await sb.from("messages").select("*").eq("id", extra.id).single()); // ya había llegado en el intento anterior
   if (error) return void fail(error, "enviar");
   if (up) S.up = S.up.filter((u) => u !== up);
   upsertBy(S.msgs, data); render(); signMedia();
   sb.functions.invoke("notify", { body: { message_id: data.id } }).catch(() => {});
   return data;
+}
+
+/* ---- responder: el mensaje citado se guarda en «habit» como "re:<id>" (en los mensajes normales ese campo no se usa) ---- */
+const reId = (m) => (m.kind === "msg" && /^re:(.+)$/.exec(m.habit || "")?.[1]) || "";
+const snip = (m) => { const t = m.media_type || "", k = gifUrl(m) ? "GIF" : !m.media_path ? "" : t.startsWith("audio") ? "🎤 Audio" : t.startsWith("video") ? "🎥 Vídeo" : t === "image/gif" ? "GIF" : "📷 Foto"; return [k, gifUrl(m) ? "" : (m.body || "").slice(0, 120)].filter(Boolean).join(" · "); };
+function quote(m) {
+  const id = reId(m); if (!id) return "";
+  const o = S.msgs.find((x) => x.id === id);
+  return `<blockquote class="q" data-act="goq" data-to="${esc(id)}">${o ? `<b>${esc(o.sender === S.user.id ? "Tú" : nameOf(o.sender))}</b><span>${esc(snip(o))}</span>` : "<span>Mensaje anterior</span>"}</blockquote>`;
+}
+function setReply(mid, focus = true) {
+  const o = mid && S.msgs.find((x) => x.id === mid), stick = S.stick;
+  S.reply = o ? mid : null; document.body.classList.toggle("replying", !!o);
+  $("#rep").innerHTML = o ? `<div class="q"><b>Respondiendo a ${esc(o.sender === S.user.id ? "ti" : nameOf(o.sender))}</b><span>${esc(snip(o))}</span></div><button type="button" data-act="reno" aria-label="No responder">✕</button>` : "";
+  if (o && stick) toBottom();
+  if (o && focus && !rec.st) $("#msgIn").focus();
+}
+// Lo que se envía a continuación va como respuesta, y se quita la cita de la barra.
+function takeRe() { const id = S.reply; if (!id) return {}; setReply(null); return { habit: "re:" + id }; }
+function goQuote(id) {
+  const find = () => document.querySelector(`.m[data-mid="${CSS.escape(id)}"]`);
+  if (!find() && S.msgs.some((m) => m.id === id)) olderMsgs(true);
+  const el = find(); if (!el) return toast("Ese mensaje es más antiguo y ya no está cargado.");
+  S.stick = false; botN++; el.scrollIntoView({ behavior: Math.abs(el.getBoundingClientRect().top) < 1500 ? "smooth" : "instant", block: "center" }); // de lejos, de golpe: el suave se corta a medias
+  el.classList.remove("hl"); void el.offsetWidth; el.classList.add("hl"); setTimeout(() => el.classList.remove("hl"), 1800);
 }
 
 /* ---- reacciones (una por persona y mensaje, como en WhatsApp) ---- */
@@ -285,7 +335,7 @@ function gifDialog() {
   };
   $("#gR").onscroll = () => { const g = $("#gR"); if (g.scrollTop + g.clientHeight > g.scrollHeight - 200) more(); };
   $("#gQ").oninput = () => { clearTimeout(t); t = setTimeout(() => run($("#gQ").value.trim()), 350); };
-  $("#gR").onclick = (e) => { const g = e.target.closest(".gif"); if (!g) return; d.close(); send(g.dataset.u, { media_type: "gif" }); };
+  $("#gR").onclick = (e) => { const g = e.target.closest(".gif"); if (!g) return; d.close(); send(g.dataset.u, { media_type: "gif", ...takeRe() }); };
   $("#gX").onclick = () => d.close();
   $("#gF").onclick = () => { d.close(); $("#gifFile").click(); };
   d.showModal(); run("");
@@ -351,10 +401,23 @@ async function upload(file, onP = () => {}, tag = "") {
   return { media_path: path, media_type: type };
 }
 
+/* ---- los textos salen al momento, de uno en uno para que no cambien de orden ---- */
+let txChain = Promise.resolve();
+const uuid = () => crypto.randomUUID?.() || "10000000-1000-4000-8000-100000000000".replace(/[018]/g, (c) => (c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (c / 4)))).toString(16));
+function sendText(body) {
+  body = (body || "").trim(); if (!body) return;
+  const u = { id: uuid(), txt: true, body, re: takeRe(), err: false };
+  S.up.push(u); S.stick = true; render(); txRun(u);
+}
+function txRun(u) {
+  u.err = false;
+  txChain = txChain.then(async () => { if (S.up.includes(u) && !(await send(u.body, { id: u.id, ...u.re }, u).catch((e) => void fail(e, "enviar")))) { u.err = true; render(); } });
+}
+
 /* ---- cola de envío: el archivo sale en el chat al momento, con su progreso ---- */
 let upChain = Promise.resolve();
 function enqueue(file, body = "", tag = "") {
-  const u = { id: "up" + Date.now() + Math.random().toString(36).slice(2, 6), file, body, tag, url: URL.createObjectURL(file), st: "En cola", p: 0, err: false, r: null };
+  const u = { id: "up" + Date.now() + Math.random().toString(36).slice(2, 6), file, body, tag, re: takeRe(), url: URL.createObjectURL(file), st: "En cola", p: 0, err: false, r: null };
   S.up.push(u); S.stick = true; render(); upRun(u);
 }
 function upRun(u) {
@@ -363,7 +426,7 @@ function upRun(u) {
     if (!S.up.includes(u)) return;
     u.r ||= await upload(u.file, (st, p) => { u.st = st; u.p = p; upUI(u); }, u.tag).catch(() => null);
     if (!S.up.includes(u)) { if (u.r) sb.storage.from("media").remove([u.r.media_path]).catch(() => {}); return; } // cancelado a medias
-    if (u.r) { S.urls[u.r.media_path] = u.url; if (await send(u.body, u.r, u)) return; }
+    if (u.r) { S.urls[u.r.media_path] = u.url; if (await send(u.body, { ...u.r, ...u.re }, u)) return; }
     u.err = true; render();
   });
 }
@@ -372,6 +435,7 @@ function upUI(u) {
   el.textContent = u.st + (u.p > 0 ? ` ${Math.round(u.p * 100)} %` : "…"); el.parentNode.querySelector(".bar i").style.width = u.p * 100 + "%";
 }
 function upItem(u) {
+  if (u.txt) return `<div class="m me wait" data-up="${u.id}">${u.re.habit ? quote({ kind: "msg", ...u.re }) : ""}<div>${esc(u.body)}</div>${u.err ? `<div class="row" style="gap:8px;margin-top:6px"><span class="sp">No se ha enviado</span><button data-act="upno" data-u="${u.id}">Quitar</button><button data-act="upre" data-u="${u.id}">Reintentar</button></div>` : '<div class="t">Enviando…</div>'}</div>`;
   const pv = isVideo(u.file) ? `<div class="mth"><video src="${u.url}#t=0.1" muted playsinline preload="metadata"></video></div>` : u.file.type.startsWith("audio") ? "<div>🎤 Audio</div>" : `<div class="mth"><img src="${u.url}" alt=""></div>`;
   const foot = u.err ? `<div class="row" style="gap:8px"><span class="sp">No se ha enviado</span><button data-act="upno" data-u="${u.id}">Quitar</button><button data-act="upre" data-u="${u.id}">Reintentar</button></div>`
     : `<div class="row" style="gap:8px"><div class="sp"><span class="upt">En cola…</span><div class="bar"><i style="width:0"></i></div></div><button data-act="upno" data-u="${u.id}" aria-label="Cancelar">✕</button></div>`;
@@ -403,14 +467,24 @@ function attachDialog(files) {
 /* ---- ver una foto o un vídeo a pantalla completa ---- */
 function viewer(mid) {
   const m = S.msgs.find((x) => x.id === mid), url = m && S.urls[m.media_path]; if (!url) return;
+  const dl = (u) => u + (u.includes("?") ? "&" : "?") + "download=";
   const d = $("#viewer"), vid = m.media_type?.startsWith("video"), local = url.startsWith("blob:");
   stopVoice();
-  d.innerHTML = `<div class="vbar"><a href="${esc(local ? url : url + (url.includes("?") ? "&" : "?") + "download=")}" ${local ? "download" : 'target="_blank" rel="noopener"'}>Descargar</a><button type="button" aria-label="Cerrar">✕</button></div>
+  d.innerHTML = `<div class="vbar"><a href="${esc(local ? url : dl(url))}" ${local ? "download" : 'target="_blank" rel="noopener"'}>Descargar</a><button type="button" aria-label="Cerrar">✕</button></div>
   ${vid ? `<video src="${esc(url)}" controls autoplay playsinline></video>` : `<img src="${esc(url)}" alt="">`}<p class="hide">Este dispositivo no puede abrir el formato de este vídeo. Descárgalo, o pide que te lo vuelvan a enviar.</p>`;
-  const v = d.querySelector("video"), bad = () => { if (!d.open) return; v.pause(); v.classList.add("hide"); d.querySelector("p").classList.remove("hide"); };
+  const v = d.querySelector("video"); let tried = false;
+  const bad = async () => {
+    if (!d.open || !v.isConnected) return;
+    if (!tried) {
+      tried = true; const alt = await compat(m.media_path);
+      if (!d.open || !v.isConnected) return;
+      if (alt && alt !== url) { v.src = alt; d.querySelector("a").href = dl(alt); v.play().catch(() => {}); return; }
+    }
+    v.pause(); v.classList.add("hide"); d.querySelector("p").classList.remove("hide");
+  };
   if (v) { v.onerror = bad; v.onloadedmetadata = () => { if (!v.videoWidth) bad(); }; } // sin anchura = hay sonido pero no imagen
   d.onclick = (e) => { if (e.target === d || e.target.closest("button")) d.close(); };
-  d.onclose = () => { v?.pause(); d.innerHTML = ""; };
+  d.onclose = () => { if (d.open) return; v?.pause(); d.innerHTML = ""; };
   d.showModal();
 }
 document.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.matches?.(".mth[data-act]")) e.target.click(); });
@@ -486,8 +560,28 @@ async function refreshPush() {
   } catch {}
 }
 
+/* ---- avisos del móvil: al leer se quitan, y si llegan tarde no vuelven a salir (ver sw.js) ---- */
+async function clearPush(tags) {
+  try { const reg = await navigator.serviceWorker?.getRegistration(); for (const t of tags) (await reg?.getNotifications({ tag: t }))?.forEach((n) => n.close()); } catch { /* este navegador no deja */ }
+}
+let swTab = "";
+async function tellTab() {
+  if (swTab === S.tab) return; swTab = S.tab;
+  try { (await navigator.serviceWorker?.getRegistration())?.active?.postMessage({ tab: S.tab }); } catch { /* sin service worker */ }
+}
+async function tellSW(ms) {
+  try {
+    const reg = await navigator.serviceWorker?.getRegistration();
+    // El mismo texto que manda la función «notify», para reconocer el aviso.
+    reg?.active?.postMessage({ read: ms.slice(-30).map((m) => ({ id: m.id, kind: m.kind, name: nameOf(m.sender), text: m.media_type === "gif" ? "" : (m.body || "").slice(0, 140), media: m.media_type === "gif" || m.media_type === "image/gif" ? "🎞️ GIF" : m.media_type?.startsWith("audio") ? "🎤 Audio" : m.media_type?.startsWith("video") ? "🎥 Vídeo" : m.media_path ? "📷 Foto" : "" })) });
+  } catch { /* sin service worker */ }
+}
+// Solo cuenta como leído con la app a la vista, no en segundo plano.
 async function markSeen() {
+  if (document.visibilityState !== "visible") return;
+  clearPush(["chat", "proof", "done"]);
   const u = unread(); if (!u.length) return;
+  tellSW(u);
   const ts = u[u.length - 1].created_at, m = myMember(); if (m) m.seen_at = ts;
   await sb.from("members").update({ seen_at: ts }).eq("challenge_id", S.ch.id).eq("user_id", S.user.id);
 }
@@ -680,25 +774,31 @@ function emojiDialog(mid) {
   d.showModal();
 }
 function reactRow(m) {
-  // Al mantener pulsado: emojis (si el servidor los tiene) y "Copiar" si el mensaje tiene texto.
+  // Al mantener pulsado: emojis (si el servidor los tiene), "Responder" y "Copiar" si el mensaje tiene texto.
   const txt = m.body && !gifUrl(m) && m.kind !== "done";
-  const copy = txt ? `<button class="cp" data-act="copymsg" data-mid="${m.id}">Copiar</button>` : "";
-  if (!S.reactOK) return S.pick === m.id && copy ? `<div class="rxbar">${copy}</div>` : "";
+  const acts = S.pick === m.id ? `<div class="rxbar"><button class="cp" data-act="reply" data-mid="${m.id}">Responder</button>${txt ? `<button class="cp" data-act="copymsg" data-mid="${m.id}">Copiar</button>` : ""}</div>` : "";
+  if (!S.reactOK) return acts;
   const rs = S.reacts.filter((r) => r.message_id === m.id), me = S.user.id;
   const groups = [...new Set(rs.map((r) => r.emoji))].map((e) => { const who = rs.filter((r) => r.emoji === e); return `<button class="${who.some((r) => r.user_id === me) ? "on" : ""}" data-act="react" data-mid="${m.id}" data-e="${esc(e)}" title="${esc(who.map((r) => (r.user_id === me ? "Tú" : nameOf(r.user_id))).join(", "))}">${esc(e)}${who.length > 1 ? " " + who.length : ""}</button>`; }).join("");
-  const bar = S.pick === m.id ? `<div class="rxbar">${REACTS.map((e) => `<button data-act="react" data-mid="${m.id}" data-e="${e}" aria-label="Reaccionar ${e}">${e}</button>`).join("")}<button class="more" data-act="rxmore" data-mid="${m.id}" aria-label="Más emojis">+</button>${copy}</div>` : "";
+  const bar = S.pick === m.id ? `<div class="rxbar">${REACTS.map((e) => `<button data-act="react" data-mid="${m.id}" data-e="${e}" aria-label="Reaccionar ${e}">${e}</button>`).join("")}<button class="more" data-act="rxmore" data-mid="${m.id}" aria-label="Más emojis">+</button></div>${acts}` : "";
   return bar + (groups ? `<div class="rx">${groups}</div>` : "");
 }
 // El chat se pinta por piezas: solo cambia el mensaje que cambia. Así un mensaje nuevo no corta un vídeo ni hace saltar las fotos.
 function chatItems() {
-  const items = S.msgs.filter((m) => m.kind !== "pin" && m.kind !== "nudge").map((m) => {
+  const all = S.msgs.filter((m) => m.kind !== "pin" && m.kind !== "nudge"), par = S.members.find((m) => m.user_id === partnerId())?.seen_at, seen = par ? Date.parse(par) : 0;
+  S.more = all.length > S.show; // solo se pintan los últimos; al subir se van añadiendo los anteriores
+  let last = null;
+  const items = all.slice(-S.show).map((m) => {
     const me = m.sender === S.user.id, side = m.kind === "done" ? "c" : me ? "r" : "l", g = gifUrl(m);
     const bub = m.kind === "done"
       ? `<div class="m done" data-mid="${m.id}"><b>${esc(me ? "Tú" : nameOf(m.sender))}</b>: ${esc(m.body)}<div class="t">${esc(fmtT(m.created_at))}</div></div>`
-      : `<div class="m ${me ? "me" : ""} ${g ? "gifb" : ""}" data-mid="${m.id}">${m.kind === "proof" ? `<div class="tag">Prueba${m.habit ? " · " + esc(m.habit) : ""}</div>` : ""}${media(m)}${m.body && !g ? `<div>${esc(m.body)}</div><button class="cpy" data-act="copymsg" data-mid="${m.id}" aria-label="Copiar mensaje" title="Copiar"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg></button>` : ""}<div class="t">${me ? "" : esc(nameOf(m.sender)) + " · "}${esc(fmtT(m.created_at))}</div></div>`;
-    return { k: m.id, side, bub, row: reactRow(m) };
+      : `<div class="m ${me ? "me" : ""} ${g ? "gifb" : ""}" data-mid="${m.id}">${m.kind === "proof" ? `<div class="tag">Prueba${m.habit ? " · " + esc(m.habit) : ""}</div>` : ""}${quote(m)}${media(m)}${m.body && !g ? `<div>${esc(m.body)}</div><button class="cpy" data-act="copymsg" data-mid="${m.id}" aria-label="Copiar mensaje" title="Copiar"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg></button>` : ""}<div class="t">${me ? "" : esc(nameOf(m.sender)) + " · "}${esc(fmtT(m.created_at))}</div><button class="rpl" data-act="reply" data-mid="${m.id}" aria-label="Responder" title="Responder"><svg viewBox="0 0 24 24"><path d="M10 8V4L3 11l7 7v-4c5 0 8 1.5 11 5-1-6-4-11-11-11z"/></svg></button></div>`;
+    const it = { k: m.id, side, bub, row: reactRow(m), st: me && m.kind !== "done" ? (Date.parse(m.created_at) <= seen ? "read" : "sent") : "" };
+    if (it.st === "read") last = it;
+    return it;
   });
-  S.up.forEach((u) => items.push({ k: u.id, side: "r", bub: upItem(u), row: "" }));
+  if (last) last.st = "read last";
+  S.up.forEach((u) => { if (!u.txt || !S.msgs.some((m) => m.id === u.id)) items.push({ k: u.id, side: "r", bub: upItem(u), row: "", st: "" }); });
   return items;
 }
 function paintChat(v) {
@@ -716,8 +816,17 @@ function paintChat(v) {
     else if (n === at) at = at.nextElementSibling;
     else box.insertBefore(n, at);
     if (n._r !== i.row) { n.lastElementChild.innerHTML = i.row; n._r = i.row; }
+    const cl = "mw " + i.side + (i.st ? " " + i.st : ""); if (n.className !== cl) n.className = cl; // enviado o leído, sin rehacer el mensaje
   }
   S.up.forEach(upUI); voiceUI();
+}
+// Al acercarse arriba se añaden los mensajes anteriores sin mover lo que estás viendo.
+function olderMsgs(all = false) {
+  const box = $("#view > .msgs[data-chat]"); if (!box || !S.more) return;
+  const root = document.documentElement, ref = [...box.children].find((n) => n.getBoundingClientRect().bottom > 0) || box.firstElementChild, y = ref?.getBoundingClientRect().top;
+  S.show = all ? Infinity : S.show + 60; root.style.overflowAnchor = "none"; paintChat($("#view"));
+  if (ref?.isConnected) scrollBy(0, ref.getBoundingClientRect().top - y);
+  requestAnimationFrame(() => requestAnimationFrame(() => { root.style.overflowAnchor = ""; }));
 }
 function claudePrompt(from) {
   const t = today(), ids = [S.user.id, partnerId()].filter(Boolean);
@@ -808,7 +917,9 @@ function vStart() {
 const tema = () => { try { return localStorage.getItem("tema") || "oscuro"; } catch { return "oscuro"; } };
 function setTema(t) { try { localStorage.setItem("tema", t); } catch {} document.documentElement.style.colorScheme = { claro: "light", auto: "light dark" }[t] || "dark"; }
 
-let pending = false;
+let pending = false, soonT = 0;
+// Para lo que llega en directo: varios cambios seguidos se pintan de una vez.
+function soon() { soonT ||= setTimeout(() => { soonT = 0; render(); }, 30); }
 function render() {
   if (dg?.on) { dg.again = true; return; } // no repintar mientras se arrastra un ladrillo
   const v = $("#view"), ae = document.activeElement;
@@ -820,6 +931,7 @@ function render() {
   if (!S.user) { v.innerHTML = vAuth(); return; }
   if (!S.ready) { v.innerHTML = '<p class="mut" style="margin-top:20px">Cargando…</p>'; return; }
   if (!S.ch) { v.innerHTML = vStart(); return; }
+  tellTab();
   if (S.tab === "chat") markSeen(); // antes de pintar la barra, para que el contador ya salga a 0
   nav();
   if (S.tab === "chat") paintChat(v);
@@ -831,8 +943,9 @@ document.addEventListener("focusout", () => setTimeout(() => { if (pending) rend
 
 /* ---- el chat se abre abajo, en el último mensaje ---- */
 const atBottom = () => innerHeight + scrollY >= document.documentElement.scrollHeight - 150;
-function toBottom() { scrollTo(0, document.documentElement.scrollHeight); requestAnimationFrame(() => scrollTo(0, document.documentElement.scrollHeight)); }
-addEventListener("scroll", () => { if (S.tab === "chat") S.stick = atBottom(); }, { passive: true });
+let botN = 0; // al saltar a otro mensaje se anula el «baja al final» que estuviera pendiente
+function toBottom() { const n = ++botN; scrollTo(0, document.documentElement.scrollHeight); requestAnimationFrame(() => { if (n === botN) scrollTo(0, document.documentElement.scrollHeight); }); }
+addEventListener("scroll", () => { if (S.tab !== "chat") return; S.stick = atBottom(); if (S.more && scrollY < 1200 && !S.stick) olderMsgs(); }, { passive: true });
 // Las fotos, GIFs y vídeos cargan después y empujan el contenido: si estabas abajo, sigues abajo.
 const onMediaLoad = (e) => { if (S.tab === "chat" && S.stick && e.target.closest?.(".msgs")) toBottom(); };
 document.addEventListener("load", onMediaLoad, true);
@@ -1106,22 +1219,36 @@ function proofDialog() {
 
 /* ================= eventos ================= */
 // Mantener pulsado un mensaje del chat abre la fila de reacciones.
-let lp = null, lpDone = false;
+let lp = null, lpDone = false, sw = null, swDone = false;
+// Deslizar un mensaje a la derecha con el dedo: responder.
+function swEnd(ok) {
+  if (!sw) return; const { el, on, dx } = sw; sw = null; if (!on) return;
+  el.style.transition = "transform .18s"; el.style.transform = ""; setTimeout(() => { el.style.transition = ""; el.classList.remove("sw"); }, 200);
+  swDone = true; setTimeout(() => { swDone = false; }, 350);
+  if (ok && dx >= 64) { navigator.vibrate?.(12); setReply(el.dataset.mid); }
+}
+// El clic que llega al soltar después de deslizar o de mantener pulsado no abre la foto ni salta a la cita.
+document.addEventListener("click", (e) => { if ((swDone || lpDone) && e.target.closest(".m[data-mid]")) { swDone = lpDone = false; e.stopPropagation(); e.preventDefault(); } }, true);
 function openReacts(mid) {
   lpDone = true;
-  const m = S.msgs.find((x) => x.id === mid);
-  if (!S.reactOK && !(m?.body && !gifUrl(m))) return toast("Las reacciones aún no están activadas en el servidor.");
   navigator.vibrate?.(12); S.pick = mid; render();
+  [...document.querySelectorAll(".rxbar")].at(-1)?.scrollIntoView({ block: "nearest" }); // que no quede tapada por la barra de escribir
 }
 document.addEventListener("pointerdown", (e) => {
   const mb = S.tab === "chat" && e.target.closest(".m[data-mid]");
   if (lp) { clearTimeout(lp.t); lp = null; }
+  swEnd(false); lpDone = false;
   if (!mb || e.target.closest("video,a,button") || (e.pointerType === "mouse" && e.button !== 0)) return;
-  lpDone = false;
+  if (e.pointerType !== "mouse" && e.isPrimary) sw = { el: mb, x: e.clientX, y: e.clientY, dx: 0, on: false };
   lp = { x: e.clientX, y: e.clientY, t: setTimeout(() => { lp = null; openReacts(mb.dataset.mid); }, 450) };
 });
-document.addEventListener("pointermove", (e) => { if (lp && Math.hypot(e.clientX - lp.x, e.clientY - lp.y) > 10) { clearTimeout(lp.t); lp = null; } });
-for (const ev of ["pointerup", "pointercancel"]) document.addEventListener(ev, () => { if (lp) { clearTimeout(lp.t); lp = null; } }, { passive: true });
+document.addEventListener("pointermove", (e) => { if (lp && Math.hypot(e.clientX - lp.x, e.clientY - lp.y) > 10) { clearTimeout(lp.t); lp = null; }
+  if (!sw) return;
+  const dx = e.clientX - sw.x, dy = Math.abs(e.clientY - sw.y);
+  if (!sw.on) { if (S.pick === sw.el.dataset.mid || dy > 14 || dx < -14) { sw = null; return; } if (dx < 14 || dx < dy * 1.5) return; sw.on = true; sw.el.classList.add("sw"); }
+  sw.dx = dx; sw.el.style.transform = `translateX(${Math.max(0, Math.min(dx - 14, 72))}px)`;
+});
+for (const ev of ["pointerup", "pointercancel"]) document.addEventListener(ev, () => { if (lp) { clearTimeout(lp.t); lp = null; } swEnd(ev === "pointerup"); }, { passive: true });
 document.addEventListener("contextmenu", (e) => {
   const mb = S.tab === "chat" && e.target.closest(".m[data-mid]");
   if (!mb) return;
@@ -1130,7 +1257,7 @@ document.addEventListener("contextmenu", (e) => {
 });
 document.addEventListener("click", async (e) => {
   const tb = e.target.closest("[data-tab]");
-  if (tb) { await closeLb(); S.tab = tb.dataset.tab; S.stick = true; S.pick = null; history.replaceState(null, "", "#" + S.tab); pending = false; document.activeElement?.blur?.(); render(); if (S.tab !== "chat") scrollTo(0, 0); return; }
+  if (tb) { await closeLb(); S.tab = tb.dataset.tab; S.stick = true; S.show = 60; S.pick = null; history.replaceState(null, "", "#" + S.tab); pending = false; document.activeElement?.blur?.(); render(); if (S.tab !== "chat") scrollTo(0, 0); return; }
   const b = e.target.closest("[data-act]");
   if (!b && S.tab === "chat") {
     // Después de una pulsación larga el dedo suelta y llega un clic: no cierra la barra recién abierta.
@@ -1153,8 +1280,11 @@ document.addEventListener("click", async (e) => {
   if (a === "semp") { S.semWho = partnerId(); S.tab = "sem"; history.replaceState(null, "", "#sem"); render(); scrollTo(0, 0); }
   if (a === "newblk") blkDialog(null, {});
   if (a === "seen") { await markSeen(); render(); }
-  if (a === "toqueok") { try { localStorage.setItem("toqueVisto", b.dataset.ts); } catch {} render(); }
+  if (a === "toqueok") { try { localStorage.setItem("toqueVisto", b.dataset.ts); } catch {} clearPush(["nudge"]); render(); }
   if (a === "rxmore") emojiDialog(b.dataset.mid);
+  if (a === "reply") { S.pick = null; render(); setReply(b.dataset.mid); }
+  if (a === "reno") setReply(null);
+  if (a === "goq") goQuote(b.dataset.to);
   if (a === "copymsg") {
     const t = S.msgs.find((x) => x.id === b.dataset.mid)?.body || ""; S.pick = null; render();
     try { await navigator.clipboard.writeText(t); }
@@ -1166,7 +1296,7 @@ document.addEventListener("click", async (e) => {
   if (a === "vseek") { const r = b.getBoundingClientRect(); return playVoice(b.closest(".vn"), Math.max(0, Math.min(1, (e.clientX - r.left) / r.width))); }
   if (a === "vrate") { vnRate = vnRate === 1 ? 1.5 : vnRate === 1.5 ? 2 : 1; player.defaultPlaybackRate = player.playbackRate = vnRate; return voiceUI(); }
   if (a === "upno") { S.up = S.up.filter((u) => u.id !== b.dataset.u); return render(); }
-  if (a === "upre") { const u = S.up.find((x) => x.id === b.dataset.u); if (u) { upRun(u); render(); } return; }
+  if (a === "upre") { const u = S.up.find((x) => x.id === b.dataset.u); if (u) { (u.txt ? txRun : upRun)(u); render(); } return; }
   if (a === "react") react(b.dataset.mid, b.dataset.e);
   if (a === "pinnew") pinDialog();
   if (a === "pinopen") { S.lb = b.dataset.mid; S.fresh = null; history.pushState({ lb: 1 }, ""); lightbox(); }
@@ -1219,7 +1349,7 @@ document.addEventListener("submit", async (e) => {
   } catch (err) { toast(err.message === "Invalid login credentials" ? "Email o contraseña incorrectos" : err.message); }
   finally { if (document.body.contains(btn)) btn.disabled = false; }
 });
-$("#send").onclick = () => { if (rec.st === "review") return sendRec(); if (rec.st === "rec") return stopRec("send"); const i = $("#msgIn"); const v = i.value; i.value = ""; micUI(); send(v); i.focus(); };
+$("#send").onclick = () => { if (rec.st === "review") return sendRec(); if (rec.st === "rec") return stopRec("send"); const i = $("#msgIn"), v = i.value; if (!v.trim()) return; i.value = ""; micUI(); i.focus(); sendText(v); };
 $("#msgIn").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); $("#send").click(); } };
 $("#attach").onclick = () => $("#file").click();
 $("#gifBtn").onclick = () => gifDialog();
