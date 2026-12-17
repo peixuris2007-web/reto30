@@ -14,7 +14,7 @@ const diff = (a, b) => Math.round((parse(b) - parse(a)) / 864e5);
 const today = () => ymd(new Date());
 const fmtDay = (s) => parse(s).toLocaleDateString("es-ES", { weekday: "long", day: "numeric", month: "long" });
 const fmtT = (ts) => { const d = new Date(ts); return (ymd(d) === today() ? "" : d.toLocaleDateString("es-ES", { day: "numeric", month: "short" }) + " ") + pad(d.getHours()) + ":" + pad(d.getMinutes()); };
-const CACHE_V = "v21";
+const CACHE_V = "v22";
 const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
 const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
@@ -389,7 +389,7 @@ function attachDialog(files) {
   $("#aT").value = cap;
   const paint = () => {
     $("#aL").className = "pick n" + Math.min(fs.length, 3);
-    $("#aL").innerHTML = fs.map((f, i) => `<div>${isVideo(f) ? `<video src="${urls.get(f)}#t=0.1" muted playsinline preload="metadata"></video><span class="pl"></span>` : `<img src="${urls.get(f)}" alt="">`}${fs.length > 1 ? `<button type="button" data-i="${i}" aria-label="Quitar">✕</button>` : ""}</div>`).join("");
+    $("#aL").innerHTML = fs.map((f, i) => `<div>${isVideo(f) ? `<video src="${urls.get(f)}#t=0.1" muted playsinline preload="metadata"></video><span class="vplay"></span>` : `<img src="${urls.get(f)}" alt="">`}${fs.length > 1 ? `<button type="button" data-i="${i}" aria-label="Quitar">✕</button>` : ""}</div>`).join("");
     $("#aS").textContent = fs.length > 1 ? `Enviar ${fs.length}` : "Enviar";
   };
   paint();
@@ -580,7 +580,7 @@ function media(m) {
   if (!url) return `<div class="mut">Cargando ${au ? "audio" : m.media_type?.startsWith("video") ? "vídeo" : "foto"}…</div>`;
   if (au) return voice(m.id, url, m.media_path);
   const vid = m.media_type?.startsWith("video");
-  return `<div class="mth" role="button" tabindex="0" data-act="view" data-mid="${m.id}" aria-label="${vid ? "Ver vídeo" : "Ver foto"}">${vid ? `<video src="${esc(url)}#t=0.1" muted playsinline preload="metadata" tabindex="-1"></video><span class="pl"></span>` : `<img src="${esc(url)}" alt="Foto" loading="lazy">`}</div>`;
+  return `<div class="mth" role="button" tabindex="0" data-act="view" data-mid="${m.id}" aria-label="${vid ? "Ver vídeo" : "Ver foto"}">${vid ? `<video src="${esc(url)}#t=0.1" muted playsinline preload="metadata" tabindex="-1"></video><span class="vplay"></span>` : `<img src="${esc(url)}" alt="Foto" loading="lazy">`}</div>`;
 }
 function vDuo() {
   const p = partnerId();
