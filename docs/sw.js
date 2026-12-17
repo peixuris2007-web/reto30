@@ -1,5 +1,5 @@
 // Service worker: funciona sin conexión (la interfaz) y recibe las notificaciones push.
-const CACHE = "reto30-v24";
+const CACHE = "reto30-v25";
 const SHELL = ["./", "./index.html", "./app.js", "./config.js", "./manifest.webmanifest", "./icons/icon-192.png"];
 
 self.addEventListener("install", (e) => {
@@ -14,7 +14,7 @@ self.addEventListener("activate", (e) => {
 // Red primero (así siempre tienes la última versión), caché si no hay conexión.
 self.addEventListener("fetch", (e) => {
   const u = new URL(e.request.url);
-  if (e.request.method !== "GET" || u.origin !== location.origin) return;
+  if (e.request.method !== "GET" || u.origin !== location.origin || u.pathname.endsWith("/sw.js")) return;
   e.respondWith(
     fetch(e.request, { cache: "no-cache" })
       .then((r) => { const cp = r.clone(); caches.open(CACHE).then((c) => c.put(e.request, cp)); return r; })

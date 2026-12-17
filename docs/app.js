@@ -14,7 +14,7 @@ const diff = (a, b) => Math.round((parse(b) - parse(a)) / 864e5);
 const today = () => ymd(new Date());
 const fmtDay = (s) => parse(s).toLocaleDateString("es-ES", { weekday: "long", day: "numeric", month: "long" });
 const fmtT = (ts) => { const d = new Date(ts); return (ymd(d) === today() ? "" : d.toLocaleDateString("es-ES", { day: "numeric", month: "short" }) + " ") + pad(d.getHours()) + ":" + pad(d.getMinutes()); };
-const CACHE_V = "v24";
+const CACHE_V = "v25"; // igual que CACHE en sw.js
 const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
 const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
@@ -893,7 +893,7 @@ function vHab() {
   <h2>Notificaciones</h2><div class="card"><p style="margin-top:0">${esc(pushTxt)}</p>${pushHint === "off" ? '<button class="b" data-act="push">Activar notificaciones</button>' : ""}${pushHint === "on" ? '<button data-act="testpush">Probar</button>' : ""}</div>
   <h2>Mi perfil</h2><div class="card form"><label>Tu nombre<input id="pName" value="${esc(me.name || "")}" maxlength="30"></label><label>Qué quieres conseguir en estos ${total()} días<textarea id="pGoal">${esc(me.goal || "")}</textarea></label><button data-act="saveme">Guardar</button></div>
   <h2>El reto</h2><div class="card form"><div>Código para invitar: <b>${esc(S.ch.code)}</b></div><label>Nombre del reto<input id="cTitle" value="${esc(S.ch.title)}" maxlength="40"></label><label>Fecha de inicio<input type="date" id="cStart" value="${esc(S.ch.start_date)}"></label><div class="grid2" style="gap:12px"><label>Duración (días)<input type="number" id="cDays" min="7" max="365" value="${total()}"></label><label>Revisión cada (días)<input type="number" id="cBlock" min="1" max="120" value="${block()}"></label></div><button data-act="savecfg">Guardar</button></div>
-  <p style="margin:24px 0"><button class="link" data-act="logout">Cerrar sesión</button> · <button class="link" data-act="diag">Copiar diagnóstico</button></p>`;
+  <p style="margin:24px 0"><button class="link" data-act="logout">Cerrar sesión</button> · <button class="link" data-act="diag">Copiar diagnóstico</button> · <span class="mut">Versión ${CACHE_V.slice(1)}</span></p>`;
 }
 function vAuth() {
   const up = S.authMode === "signup";
@@ -940,6 +940,21 @@ function render() {
   if (S.tab === "chat" && S.stick) toBottom();
 }
 document.addEventListener("focusout", () => setTimeout(() => { if (pending) render(); }, 0));
+
+/* ---- la app se actualiza sola: los móviles la dejan abierta días y no la recargan ---- */
+let newV = "", verT = 0;
+const busy = () => S.up.length || rec.st || $("#msgIn").value.trim() || S.reply || dg?.on || pending || !player.paused || document.querySelector("dialog[open]") || !!document.activeElement?.value;
+function tryUpdate() {
+  if (!newV || newV === CACHE_V || busy()) return;
+  try { if (sessionStorage.getItem("actualizada") === newV) return; sessionStorage.setItem("actualizada", newV); } catch { return; } // un solo intento por versión
+  location.reload();
+}
+async function checkVersion() {
+  if (document.visibilityState !== "visible" || Date.now() - verT < 60e3) return tryUpdate(); verT = Date.now();
+  try { newV = /CACHE = "reto30-(v\d+)"/.exec(await (await fetch("sw.js?t=" + verT, { cache: "no-store" })).text())?.[1] || newV; } catch { return; /* sin conexión */ }
+  tryUpdate();
+}
+document.addEventListener("visibilitychange", checkVersion); setInterval(checkVersion, 5 * 60e3); setTimeout(checkVersion, 4000);
 
 /* ---- el chat se abre abajo, en el último mensaje ---- */
 const atBottom = () => innerHeight + scrollY >= document.documentElement.scrollHeight - 150;
@@ -1225,7 +1240,7 @@ function swEnd(ok) {
   if (!sw) return; const { el, on, dx } = sw; sw = null; if (!on) return;
   el.style.transition = "transform .18s"; el.style.transform = ""; setTimeout(() => { el.style.transition = ""; el.classList.remove("sw"); }, 200);
   swDone = true; setTimeout(() => { swDone = false; }, 350);
-  if (ok && dx >= 64) { navigator.vibrate?.(12); setReply(el.dataset.mid); }
+  if (ok && dx >= 48) { navigator.vibrate?.(12); setReply(el.dataset.mid); }
 }
 // El clic que llega al soltar después de deslizar o de mantener pulsado no abre la foto ni salta a la cita.
 document.addEventListener("click", (e) => { if ((swDone || lpDone) && e.target.closest(".m[data-mid]")) { swDone = lpDone = false; e.stopPropagation(); e.preventDefault(); } }, true);
@@ -1245,7 +1260,7 @@ document.addEventListener("pointerdown", (e) => {
 document.addEventListener("pointermove", (e) => { if (lp && Math.hypot(e.clientX - lp.x, e.clientY - lp.y) > 10) { clearTimeout(lp.t); lp = null; }
   if (!sw) return;
   const dx = e.clientX - sw.x, dy = Math.abs(e.clientY - sw.y);
-  if (!sw.on) { if (S.pick === sw.el.dataset.mid || dy > 14 || dx < -14) { sw = null; return; } if (dx < 14 || dx < dy * 1.5) return; sw.on = true; sw.el.classList.add("sw"); }
+  if (!sw.on) { if (S.pick === sw.el.dataset.mid || (dy > 14 && dy > dx) || dx < -14) { sw = null; return; } if (dx < 12 || dx < dy * 1.1) return; sw.on = true; sw.el.classList.add("sw"); }
   sw.dx = dx; sw.el.style.transform = `translateX(${Math.max(0, Math.min(dx - 14, 72))}px)`;
 });
 for (const ev of ["pointerup", "pointercancel"]) document.addEventListener(ev, () => { if (lp) { clearTimeout(lp.t); lp = null; } swEnd(ev === "pointerup"); }, { passive: true });
