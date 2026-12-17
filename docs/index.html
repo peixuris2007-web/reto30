@@ -68,6 +68,9 @@ nav .badge{position:absolute;top:6px;left:55%;background:var(--acc);color:#fff;b
 .num{display:flex;align-items:center;gap:4px}
 .num input{width:70px;text-align:center;padding:8px 4px}
 .num button{width:44px;padding:0}
+/* En móviles estrechos los botones − y + ceden sitio, y la cantidad («0 / 2 horas») baja entera en vez de partirse. */
+.hb b+span.mut{display:inline-block}
+@media (max-width:430px){.hb{column-gap:10px}.num{gap:0}.num button{width:38px;background:none}.num input{width:50px}}
 .bar{height:6px;background:var(--line);border-radius:3px;overflow:hidden;margin-top:6px}
 .bar i{display:block;height:100%;background:var(--blue2)}
 .bar i.full{background:var(--acc)}
