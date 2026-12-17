@@ -116,21 +116,52 @@ nav .badge{position:absolute;top:6px;left:55%;background:var(--acc);color:#fff;b
 .emojis{max-height:52vh;overflow:auto}.emojis h3{font-size:13px;margin:10px 0 4px;opacity:.7}
 .emojis div{display:grid;grid-template-columns:repeat(auto-fill,minmax(42px,1fr))}
 .emojis button{border:0;background:none;font-size:26px;min-height:44px;padding:0;border-radius:10px}
-.gifs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;max-height:50vh;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;touch-action:pan-y}
-.gifs .gif{padding:0;min-height:0;border-radius:10px;overflow:hidden;background:var(--line);aspect-ratio:1}
-.gifs .gif img{width:100%;height:100%;object-fit:cover;display:block}
+.gifs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;max-height:50vh;grid-auto-rows:max-content;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;touch-action:pan-y}
+.gifs .gif{display:block;padding:0;min-height:0;border-radius:10px;background:none}
+.gifs .gif img{display:block;width:100%;height:auto;aspect-ratio:1;object-fit:cover;border-radius:10px;background:var(--line)}
 .gifs p{grid-column:1/-1;margin:0}
 .compose{position:fixed;left:0;right:0;bottom:calc(62px + var(--sb));background:var(--bg);border-top:1px solid var(--line);padding:8px 0;z-index:8}
 .compose .wrap{display:flex;gap:8px}
 .compose button{flex:none}
 .compose #msgIn{flex:1;min-width:0}
-.compose #recX,.compose #recBox{display:none}
-.compose.recording #recX{display:block}
-.compose.recording #recBox{display:flex;flex:1;align-items:center;gap:8px;font-weight:700}
-.compose.recording #attach,.compose.recording #gifBtn,.compose.recording #msgIn{display:none}
+.compose #recX,.compose #recBox,.compose #recS,.compose #recP{display:none}
+.compose.recording #recX,.compose.recording #recS,.compose.review #recX{display:block}
+.compose.recording #recBox{display:flex;flex:1;min-width:0;align-items:center;gap:8px;font-weight:700;font-variant-numeric:tabular-nums}
+.compose.review #recP{display:flex;flex:1;min-width:0;align-items:center}
+.compose:is(.recording,.review) :is(#attach,#gifBtn,#msgIn){display:none}
+#recW{flex:1;min-width:0;height:28px;display:flex;align-items:center;gap:2px;overflow:hidden}
+#recW i,.vw i{flex:1;min-width:1px;border-radius:2px;background:currentColor}
+#recS svg{width:14px;height:14px;fill:currentColor;display:block}
+/* Nota de voz */
+.vn{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:2px 10px;width:min(270px,66vw);margin:2px 0}
+#recP .vn{width:100%;margin:0}
+.vn button{min-height:0;padding:0;background:rgba(127,127,127,.28)}
+.vn .vp{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;grid-row:1/3}
+.vn .vp svg{width:22px;height:22px;fill:currentColor}.vn .b,.vn.on .a{display:none}.vn.on .b{display:inline}
+.vw{height:30px;display:flex;align-items:center;gap:2px;cursor:pointer;touch-action:manipulation}
+.vw i{opacity:.38;pointer-events:none}.vw i.y{opacity:1}
+.vn .vr{min-width:38px;height:26px;border-radius:999px;font-size:12px;font-weight:700}
+.vn .vt{grid-column:2;font-size:12px;line-height:1;opacity:.8;min-height:12px;font-variant-numeric:tabular-nums}
+.rw{display:contents}
+/* Foto o vídeo en el chat: se toca y se abre a pantalla completa */
+.mth{position:relative;display:block;width:fit-content;max-width:100%;cursor:pointer}
+.mth :is(img,video){pointer-events:none}.mth video{min-width:150px;min-height:110px;object-fit:cover}
+.pl{position:absolute;inset:0;margin:auto;width:54px;height:54px;border-radius:50%;background:rgba(0,0,0,.6);pointer-events:none}
+.pl::after{content:"";position:absolute;left:21px;top:16px;border:11px solid transparent;border-left:17px solid #fff;border-right:0}
+.m.up{min-width:210px}.m.up .upt{font-size:13px}.m.up .bar{background:rgba(255,255,255,.25)}.m.up .bar i{background:#fff}.m.up button{min-height:36px;padding:0 12px;background:rgba(0,0,0,.25);color:#fff}
+.pick{display:grid;gap:8px;max-height:46vh;overflow-y:auto;grid-auto-rows:max-content}
+.pick.n2{grid-template-columns:1fr 1fr}.pick.n3{grid-template-columns:1fr 1fr 1fr}
+.pick>div{position:relative}.pick :is(img,video){display:block;width:100%;height:auto;aspect-ratio:1;object-fit:cover;border-radius:12px;background:var(--line)}
+.pick.n1 :is(img,video){aspect-ratio:auto;max-height:42vh;object-fit:contain}
+.pick button{position:absolute;top:4px;right:4px;width:32px;min-height:32px;padding:0;border-radius:50%;background:rgba(0,0,0,.65);color:#fff}
+#viewer{width:100vw;height:100dvh;max-width:none;max-height:none;border-radius:0;padding:0;background:#000;color:#fff}
+#viewer[open]{display:grid;grid-template-rows:auto minmax(0,1fr)}
+#viewer :is(img,video){width:100%;height:100%;object-fit:contain;min-height:0}
+#viewer p{align-self:center;text-align:center;padding:24px;margin:0}
+.vbar{display:flex;justify-content:space-between;align-items:center;padding:calc(8px + env(safe-area-inset-top)) 12px 8px}
+.vbar a{color:#fff;padding:10px}.vbar button{background:rgba(255,255,255,.16);color:#fff}
 #recBox .dot{width:10px;height:10px;border-radius:50%;background:#e5484d;animation:recblink 1s infinite}
 @keyframes recblink{50%{opacity:.25}}
-.m audio.aud{display:block;width:min(260px,70vw);height:40px;margin:4px 0}
 @media (max-width:380px){.compose .wrap{gap:6px;padding:0 10px}.compose #attach{padding:0 11px}.compose #gifBtn{padding:0 8px!important}.compose #send{padding:0 12px}}
 .chatpad{height:70px}
 .rep{white-space:pre-wrap}
@@ -225,14 +256,17 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
   <button id="gifBtn" aria-label="Enviar un GIF" style="font-weight:800;font-size:13px;padding:0 10px">GIF</button>
   <input id="msgIn" placeholder="Escribe algo…" autocomplete="off" enterkeyhint="send">
   <button id="recX" aria-label="Descartar audio">✕</button>
-  <div id="recBox"><span class="dot"></span>Grabando <span id="recT">0:00</span></div>
+  <div id="recBox"><span class="dot"></span><span id="recT">0:00</span><div id="recW" aria-hidden="true"></div></div>
+  <div id="recP"></div>
+  <button id="recS" aria-label="Parar y escuchar"><svg viewBox="0 0 14 14"><rect width="14" height="14" rx="2"/></svg></button>
   <button id="mic" aria-label="Grabar audio">🎤</button>
   <button class="p" id="send">Enviar</button>
-  <input type="file" id="file" accept="image/*,video/*" class="hide">
+  <input type="file" id="file" accept="image/*,video/*" multiple class="hide">
   <input type="file" id="gifFile" accept="image/gif" class="hide">
 </div></div>
 <nav id="nav" class="hide"></nav>
 <dialog id="dlg"></dialog>
+<dialog id="viewer" aria-label="Foto o vídeo"></dialog>
 <div class="lb" id="lb" role="dialog" aria-label="Logro"><button class="lbx" id="lbX" aria-label="Cerrar">✕</button><div class="big"></div></div>
 <div id="toast" hidden></div>
 <script type="module" src="app.js"></script>

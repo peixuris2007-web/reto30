@@ -25,7 +25,7 @@ const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSessio
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 
 const S = {
-  user: null, ch: null, members: [], profiles: {}, habits: [], logs: {}, msgs: [], reports: [], urls: {},
+  user: null, ch: null, members: [], profiles: {}, habits: [], logs: {}, msgs: [], reports: [], urls: {}, durs: {}, up: [],
   reacts: [], reactOK: false, blocks: [], planOK: false, daysOK: false, semWho: null, pick: null, stick: true, lb: null, fresh: null,
   tab: ["hoy", "sem", "duo", "chat", "mural", "prog", "hab"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "hoy",
   date: today(), ready: false, authMode: "signup",
@@ -176,12 +176,17 @@ function subscribe(cid) {
 // Al volver a la app (iOS corta la conexión en segundo plano) recargamos todo.
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && S.user) { if (S.date > today() || S.date === S._lastToday) S.date = today(); S._lastToday = today(); loadAll(); } });
 
+// Los enlaces firmados duran 7 días y se guardan: así las fotos salen de la caché y no se bajan cada vez que abres la app.
+const UK = "reto30-urls";
+const urlStore = () => { try { return Object.fromEntries(Object.entries(JSON.parse(localStorage.getItem(UK) || "{}")).filter(([, v]) => v[1] > Date.now() + 864e5)); } catch { return {}; } };
+for (const [p, [u]] of Object.entries(urlStore())) S.urls[p] = u;
 async function signMedia() {
   const paths = S.msgs.filter((m) => m.media_path && !S.urls[m.media_path]).map((m) => m.media_path);
-  if (!paths.length) return;
-  const { data } = await sb.storage.from("media").createSignedUrls(paths, 60 * 60 * 24 * 7);
-  (data || []).forEach((d) => { if (d.signedUrl) S.urls[d.path] = d.signedUrl; });
-  render();
+  if (!paths.length) return readDurs();
+  const { data } = await sb.storage.from("media").createSignedUrls(paths, 60 * 60 * 24 * 7), keep = urlStore();
+  (data || []).forEach((d) => { if (d.signedUrl) { S.urls[d.path] = d.signedUrl; keep[d.path] = [d.signedUrl, Date.now() + 7 * 864e5]; } });
+  try { localStorage.setItem(UK, JSON.stringify(keep)); } catch { /* sin sitio: se vuelven a firmar */ }
+  render(); readDurs();
 }
 
 /* ---- guardar el día (una escritura a la vez por día) ---- */
@@ -203,14 +208,16 @@ function saveDay(date, patch) {
   }
 }
 
-async function send(body, extra = {}) {
+async function send(body, extra = {}, up = null) {
   body = (body || "").trim();
   if (!body && !extra.media_path) return;
   S.stick = true;
   const { data, error } = await sb.from("messages").insert({ challenge_id: S.ch.id, body, kind: "msg", ...extra }).select().single();
-  if (error) return fail(error, "enviar");
+  if (error) return void fail(error, "enviar");
+  if (up) S.up = S.up.filter((u) => u !== up);
   upsertBy(S.msgs, data); render(); signMedia();
   sb.functions.invoke("notify", { body: { message_id: data.id } }).catch(() => {});
+  return data;
 }
 
 /* ---- reacciones (una por persona y mensaje, como en WhatsApp) ---- */
@@ -283,25 +290,165 @@ function gifDialog() {
   d.showModal(); run("");
 }
 
+/* ================= fotos, vídeos y audios ================= */
 async function compress(file) {
   if (!file.type.startsWith("image/") || file.type === "image/gif") return file;
   try {
     const bmp = await createImageBitmap(file);
     const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
     const c = document.createElement("canvas"); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
-    c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
-    const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.82));
-    return blob ? new File([blob], "foto.jpg", { type: "image/jpeg" }) : file;
+    c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height); bmp.close?.();
+    const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.85));
+    return blob && (blob.size < file.size || !/jpeg|png|webp/.test(file.type)) ? new File([blob], "foto.jpg", { type: "image/jpeg" }) : file;
   } catch { return file; }
 }
-async function upload(file) {
-  const f = await compress(file);
-  if (f.size > 50 * 1024 * 1024) { toast("Máximo 50 MB por archivo. Recorta el vídeo."); return null; }
-  const ext = (f.name.split(".").pop() || "bin").toLowerCase().replace(/[^a-z0-9]/g, "") || "bin";
-  const path = `${S.ch.id}/${S.user.id}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
-  const { error } = await sb.storage.from("media").upload(path, f, { contentType: f.type || "application/octet-stream" });
+const isVideo = (f) => f.type.startsWith("video/") || (!f.type && /\.(mp4|mov|m4v|webm|mkv|3gp)$/i.test(f.name));
+const MAXB = 50 * 1024 * 1024;
+// Los vídeos del iPhone van en HEVC, que muchos móviles y navegadores no abren. Antes de subir se pasan a H.264 (720p):
+// se ven en todas partes, pesan mucho menos y empiezan sin descargarse enteros. Todo en el propio móvil, sin servidor.
+async function shrinkVideo(file, onP) {
+  try {
+    const M = await import("./vendor/mediabunny.js");
+    const input = new M.Input({ source: new M.BlobSource(file), formats: [M.MP4, M.QTFF, M.WEBM, M.MATROSKA] });
+    const vt = await input.getPrimaryVideoTrack(); if (!vt) return file;
+    const dur = Math.max(await input.computeDuration(), 0.1), w = await vt.getDisplayWidth(), h = await vt.getDisplayHeight(), codec = await vt.getCodec();
+    const rate = (file.size * 8) / dur, room = (44 * 1024 * 1024 * 8) / dur - 160e3; // bits por segundo: los que tiene y los que caben
+    const small = codec === "avc" && Math.min(w, h) <= 1080 && rate < 5e6 && file.size < MAXB * 0.9; // ya vale: solo se reordena
+    if (!small && room < 350e3) { toast("Ese vídeo es demasiado largo. Recórtalo un poco."); return null; }
+    const side = room < 900e3 ? 480 : 720, size = Math.min(w, h) > side ? (w <= h ? { width: side } : { height: side }) : {};
+    const output = new M.Output({ format: new M.Mp4OutputFormat({ fastStart: "in-memory" }), target: new M.BufferTarget() });
+    const conv = await M.Conversion.init({ input, output, tracks: "primary", showWarnings: false, video: small ? {} : { ...size, codec: "avc", bitrate: Math.round(Math.min(2.5e6, room)), forceTranscode: true } });
+    if (!conv.isValid || !conv.utilizedTracks.some((t) => t.type === "video")) return file;
+    conv.onProgress = onP; await conv.execute();
+    const buf = output.target.buffer;
+    return buf?.byteLength ? new File([buf], "video.mp4", { type: "video/mp4" }) : file;
+  } catch (e) { console.warn("No se pudo convertir el vídeo", e); return file; }
+}
+// Subida directa al almacén para poder enseñar el porcentaje.
+async function putFile(path, f, type, onP) {
+  const { data } = await sb.auth.getSession(), tok = data?.session?.access_token;
+  return new Promise((ok) => {
+    const x = new XMLHttpRequest(); x.open("POST", `${SUPABASE_URL}/storage/v1/object/media/${path}`);
+    x.setRequestHeader("Authorization", "Bearer " + tok); x.setRequestHeader("apikey", SUPABASE_ANON_KEY);
+    x.setRequestHeader("Content-Type", type); x.setRequestHeader("cache-control", "max-age=31536000");
+    x.upload.onprogress = (e) => { if (e.lengthComputable) onP(e.loaded / e.total); };
+    x.onload = () => { if (x.status < 300) return ok(null); let m = "error " + x.status; try { m = JSON.parse(x.responseText).message || m; } catch { /* sin detalle */ } ok({ message: m }); };
+    x.onerror = () => ok({ message: "sin conexión" }); x.send(f);
+  });
+}
+// onP(texto, 0-1) va contando en qué punto está. «tag» se añade al nombre (la onda y la duración de un audio).
+async function upload(file, onP = () => {}, tag = "") {
+  const vid = isVideo(file);
+  onP(vid ? "Preparando vídeo" : "Subiendo", 0);
+  const f = vid ? await shrinkVideo(file, (p) => onP("Preparando vídeo", p)) : await compress(file);
+  if (!f) return null;
+  if (f.size > MAXB) { toast("Máximo 50 MB por archivo. Recorta el vídeo."); return null; }
+  const ext = (f.name.split(".").pop() || "bin").toLowerCase().replace(/[^a-z0-9]/g, "") || "bin", type = f.type || (vid ? "video/mp4" : "application/octet-stream");
+  const path = `${S.ch.id}/${S.user.id}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}${tag}.${ext}`;
+  const error = await putFile(path, f, type, (p) => onP("Subiendo", p));
   if (error) { fail(error, "subir"); return null; }
-  return { media_path: path, media_type: f.type };
+  return { media_path: path, media_type: type };
+}
+
+/* ---- cola de envío: el archivo sale en el chat al momento, con su progreso ---- */
+let upChain = Promise.resolve();
+function enqueue(file, body = "", tag = "") {
+  const u = { id: "up" + Date.now() + Math.random().toString(36).slice(2, 6), file, body, tag, url: URL.createObjectURL(file), st: "En cola", p: 0, err: false, r: null };
+  S.up.push(u); S.stick = true; render(); upRun(u);
+}
+function upRun(u) {
+  u.err = false; u.st = "En cola"; u.p = 0;
+  upChain = upChain.then(async () => {
+    if (!S.up.includes(u)) return;
+    u.r ||= await upload(u.file, (st, p) => { u.st = st; u.p = p; upUI(u); }, u.tag).catch(() => null);
+    if (!S.up.includes(u)) { if (u.r) sb.storage.from("media").remove([u.r.media_path]).catch(() => {}); return; } // cancelado a medias
+    if (u.r) { S.urls[u.r.media_path] = u.url; if (await send(u.body, u.r, u)) return; }
+    u.err = true; render();
+  });
+}
+function upUI(u) {
+  const el = document.querySelector(`[data-up="${u.id}"] .upt`); if (!el) return;
+  el.textContent = u.st + (u.p > 0 ? ` ${Math.round(u.p * 100)} %` : "…"); el.parentNode.querySelector(".bar i").style.width = u.p * 100 + "%";
+}
+function upItem(u) {
+  const pv = isVideo(u.file) ? `<div class="mth"><video src="${u.url}#t=0.1" muted playsinline preload="metadata"></video></div>` : u.file.type.startsWith("audio") ? "<div>🎤 Audio</div>" : `<div class="mth"><img src="${u.url}" alt=""></div>`;
+  const foot = u.err ? `<div class="row" style="gap:8px"><span class="sp">No se ha enviado</span><button data-act="upno" data-u="${u.id}">Quitar</button><button data-act="upre" data-u="${u.id}">Reintentar</button></div>`
+    : `<div class="row" style="gap:8px"><div class="sp"><span class="upt">En cola…</span><div class="bar"><i style="width:0"></i></div></div><button data-act="upno" data-u="${u.id}" aria-label="Cancelar">✕</button></div>`;
+  return `<div class="m me up" data-up="${u.id}">${pv}${u.body ? `<div>${esc(u.body)}</div>` : ""}${foot}</div>`;
+}
+addEventListener("beforeunload", (e) => { if (S.up.some((u) => !u.err)) e.preventDefault(); });
+
+/* ---- antes de enviar: ver lo elegido, quitar alguno y escribir un texto ---- */
+function attachDialog(files) {
+  const fs = [...files].filter((f) => f.type.startsWith("image/") || isVideo(f)).slice(0, 10); if (!fs.length) return toast("Solo fotos y vídeos");
+  const d = $("#dlg"), urls = new Map(fs.map((f) => [f, URL.createObjectURL(f)])), cap = $("#msgIn").value;
+  d.innerHTML = `<form class="form" id="aF"><div class="row"><h2 style="margin:0" class="sp">Enviar</h2><button type="button" id="aX" aria-label="Cerrar">✕</button></div>
+  <div class="pick" id="aL"></div><input id="aT" maxlength="500" placeholder="Añade un texto…" autocomplete="off" enterkeyhint="send" aria-label="Texto">
+  <button class="p" type="submit" id="aS"></button></form>`;
+  $("#aT").value = cap;
+  const paint = () => {
+    $("#aL").className = "pick n" + Math.min(fs.length, 3);
+    $("#aL").innerHTML = fs.map((f, i) => `<div>${isVideo(f) ? `<video src="${urls.get(f)}#t=0.1" muted playsinline preload="metadata"></video><span class="pl"></span>` : `<img src="${urls.get(f)}" alt="">`}${fs.length > 1 ? `<button type="button" data-i="${i}" aria-label="Quitar">✕</button>` : ""}</div>`).join("");
+    $("#aS").textContent = fs.length > 1 ? `Enviar ${fs.length}` : "Enviar";
+  };
+  paint();
+  $("#aL").onclick = (e) => { const b = e.target.closest("[data-i]"); if (b) { fs.splice(Number(b.dataset.i), 1); paint(); } };
+  $("#aX").onclick = () => d.close();
+  d.addEventListener("close", () => urls.forEach((u) => URL.revokeObjectURL(u)), { once: true });
+  $("#aF").onsubmit = (e) => { e.preventDefault(); const t = $("#aT").value.trim(); $("#msgIn").value = ""; micUI(); d.close(); fs.forEach((f, i) => enqueue(f, i ? "" : t)); };
+  d.showModal(); document.activeElement?.blur?.();
+}
+
+/* ---- ver una foto o un vídeo a pantalla completa ---- */
+function viewer(mid) {
+  const m = S.msgs.find((x) => x.id === mid), url = m && S.urls[m.media_path]; if (!url) return;
+  const d = $("#viewer"), vid = m.media_type?.startsWith("video"), local = url.startsWith("blob:");
+  stopVoice();
+  d.innerHTML = `<div class="vbar"><a href="${esc(local ? url : url + (url.includes("?") ? "&" : "?") + "download=")}" ${local ? "download" : 'target="_blank" rel="noopener"'}>Descargar</a><button type="button" aria-label="Cerrar">✕</button></div>
+  ${vid ? `<video src="${esc(url)}" controls autoplay playsinline></video>` : `<img src="${esc(url)}" alt="">`}<p class="hide">Este dispositivo no puede abrir el formato de este vídeo. Descárgalo, o pide que te lo vuelvan a enviar.</p>`;
+  const v = d.querySelector("video"), bad = () => { if (!d.open) return; v.pause(); v.classList.add("hide"); d.querySelector("p").classList.remove("hide"); };
+  if (v) { v.onerror = bad; v.onloadedmetadata = () => { if (!v.videoWidth) bad(); }; } // sin anchura = hay sonido pero no imagen
+  d.onclick = (e) => { if (e.target === d || e.target.closest("button")) d.close(); };
+  d.onclose = () => { v?.pause(); d.innerHTML = ""; };
+  d.showModal();
+}
+document.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.matches?.(".mth[data-act]")) e.target.click(); });
+
+/* ---- reproductor de notas de voz: uno solo para todas, así no se pisan ---- */
+const VN = 40, player = new Audio(); let vnId = null, vnRate = 1;
+const mmss = (s) => `${Math.floor(s / 60)}:${pad(Math.floor(s % 60))}`;
+const VNRE = /_w([0-9a-z]{40})_d(\d+)/;
+const vnMeta = (p) => { const x = VNRE.exec(p || ""); return { w: x ? [...x[1]].map((c) => parseInt(c, 36) / 35) : Array(VN).fill(0.3), d: x ? Number(x[2]) : S.durs[p] || 0 }; };
+function voice(id, url, path) {
+  const { w, d } = vnMeta(path);
+  return `<div class="vn" data-vn="${id}" data-d="${d}" data-src="${esc(url)}"><button type="button" class="vp" data-act="vplay" aria-label="Escuchar audio"><svg viewBox="0 0 24 24"><path class="a" d="M8 5v14l11-7z"/><path class="b" d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg></button>
+  <div class="vw" data-act="vseek">${w.map((x) => `<i style="height:${Math.round(12 + x * 88)}%"></i>`).join("")}</div><button type="button" class="vr" data-act="vrate" aria-label="Velocidad">1×</button><span class="vt">${d ? mmss(d) : ""}</span></div>`;
+}
+function voiceUI() {
+  document.querySelectorAll(".vn").forEach((el) => {
+    const on = el.dataset.vn === vnId, d = Number(el.dataset.d) || (on && isFinite(player.duration) ? player.duration : 0), t = on ? player.currentTime : 0;
+    el.classList.toggle("on", on && !player.paused); el.querySelector(".vr").textContent = String(vnRate).replace(".", ",") + "×";
+    el.querySelector(".vt").textContent = on && t > 0 ? mmss(t) : d ? mmss(d) : "";
+    const n = on && d ? Math.round((t / d) * VN) : 0; el.querySelectorAll(".vw i").forEach((b, i) => b.classList.toggle("y", i < n));
+  });
+}
+async function playVoice(el, at) {
+  const id = el.dataset.vn;
+  if (vnId !== id) { vnId = id; player.src = el.dataset.src; }
+  else if (at === undefined && !player.paused) return player.pause();
+  player.defaultPlaybackRate = player.playbackRate = vnRate;
+  if (at !== undefined) { const d = Number(el.dataset.d) || player.duration; if (isFinite(d) && d) player.currentTime = at * d; }
+  try { await player.play(); } catch (e) { if (e.name !== "AbortError") toast("Este dispositivo no puede abrir este audio."); }
+}
+function stopVoice() { player.pause(); }
+for (const ev of ["play", "pause", "timeupdate", "loadedmetadata"]) player.addEventListener(ev, voiceUI);
+player.addEventListener("ended", () => { player.currentTime = 0; voiceUI(); });
+// Los audios de antes no llevan la duración en el nombre: se lee una vez.
+function readDurs() {
+  S.msgs.filter((m) => m.media_type?.startsWith("audio") && S.urls[m.media_path] && !VNRE.test(m.media_path) && S.durs[m.media_path] === undefined).forEach((m) => {
+    S.durs[m.media_path] = 0; const a = new Audio(); a.preload = "metadata";
+    a.onloadedmetadata = () => { if (isFinite(a.duration)) { S.durs[m.media_path] = a.duration; if (S.tab === "chat") render(); } }; a.src = S.urls[m.media_path];
+  });
 }
 
 /* ---- notificaciones push ---- */
@@ -430,8 +577,9 @@ function media(m) {
   const url = S.urls[m.media_path];
   const au = m.media_type?.startsWith("audio");
   if (!url) return `<div class="mut">Cargando ${au ? "audio" : m.media_type?.startsWith("video") ? "vídeo" : "foto"}…</div>`;
-  if (au) return `<audio class="aud" src="${esc(url)}" controls preload="metadata"></audio>`;
-  return m.media_type?.startsWith("video") ? `<video src="${esc(url)}" controls playsinline preload="metadata"></video>` : `<img src="${esc(url)}" alt="Prueba" loading="lazy">`;
+  if (au) return voice(m.id, url, m.media_path);
+  const vid = m.media_type?.startsWith("video");
+  return `<div class="mth" role="button" tabindex="0" data-act="view" data-mid="${m.id}" aria-label="${vid ? "Ver vídeo" : "Ver foto"}">${vid ? `<video src="${esc(url)}#t=0.1" muted playsinline preload="metadata" tabindex="-1"></video><span class="pl"></span>` : `<img src="${esc(url)}" alt="Foto" loading="lazy">`}</div>`;
 }
 function vDuo() {
   const p = partnerId();
@@ -498,7 +646,7 @@ function pinDialog() {
   $("#pinF").onsubmit = async (ev) => {
     ev.preventDefault(); const f = $("#pinFile").files[0], t = $("#pinT").value.trim(); if (!f || !t) return;
     ev.submitter && (ev.submitter.disabled = true); $("#pinS").textContent = "Subiendo…";
-    const r = await upload(f); if (!r) { $("#pinS").textContent = "No se pudo subir."; ev.submitter && (ev.submitter.disabled = false); return; }
+    const r = await upload(f, (t, p) => { if ($("#pinS")) $("#pinS").textContent = `${t} ${Math.round(p * 100)} %`; }); if (!r) { $("#pinS").textContent = "No se pudo subir."; ev.submitter && (ev.submitter.disabled = false); return; }
     const { data, error } = await sb.from("messages").insert({ challenge_id: S.ch.id, body: t, kind: "pin", ...r }).select().single();
     if (error) { ev.submitter && (ev.submitter.disabled = false); $("#pinS").textContent = /check|constraint/i.test(error.message) ? "Falta activar el mural en Supabase (README, paso del mural)." : "No se pudo colgar: " + error.message; return; }
     d.close(); upsertBy(S.msgs, data); S.fresh = data.id; setTimeout(() => { if (S.fresh === data.id) S.fresh = null; }, 4000); await signMedia(); render();
@@ -540,15 +688,35 @@ function reactRow(m) {
   const bar = S.pick === m.id ? `<div class="rxbar">${REACTS.map((e) => `<button data-act="react" data-mid="${m.id}" data-e="${e}" aria-label="Reaccionar ${e}">${e}</button>`).join("")}<button class="more" data-act="rxmore" data-mid="${m.id}" aria-label="Más emojis">+</button>${copy}</div>` : "";
   return bar + (groups ? `<div class="rx">${groups}</div>` : "");
 }
-function vChat() {
-  const list = S.msgs.filter((m) => m.kind !== "pin" && m.kind !== "nudge");
-  return `<div class="msgs">${list.length ? list.map((m) => {
+// El chat se pinta por piezas: solo cambia el mensaje que cambia. Así un mensaje nuevo no corta un vídeo ni hace saltar las fotos.
+function chatItems() {
+  const items = S.msgs.filter((m) => m.kind !== "pin" && m.kind !== "nudge").map((m) => {
     const me = m.sender === S.user.id, side = m.kind === "done" ? "c" : me ? "r" : "l", g = gifUrl(m);
     const bub = m.kind === "done"
       ? `<div class="m done" data-mid="${m.id}"><b>${esc(me ? "Tú" : nameOf(m.sender))}</b>: ${esc(m.body)}<div class="t">${esc(fmtT(m.created_at))}</div></div>`
-      : `<div class="m ${me ? "me" : ""} ${m.kind === "nudge" ? "nudge" : ""} ${g ? "gifb" : ""}" data-mid="${m.id}">${m.kind === "nudge" ? `<div class="tag">👊 Toque${me ? "" : " de " + esc(nameOf(m.sender))}</div>` : ""}${m.kind === "proof" ? `<div class="tag">Prueba${m.habit ? " · " + esc(m.habit) : ""}</div>` : ""}${media(m)}${m.body && !g ? `<div>${esc(m.body)}</div><button class="cpy" data-act="copymsg" data-mid="${m.id}" aria-label="Copiar mensaje" title="Copiar"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg></button>` : ""}<div class="t">${me ? "" : esc(nameOf(m.sender)) + " · "}${esc(fmtT(m.created_at))}</div></div>`;
-    return `<div class="mw ${side}">${bub}${reactRow(m)}</div>`;
-  }).join("") : '<p class="mut">Aún no hay mensajes. Rompe el hielo.</p>'}</div><div class="chatpad"></div>`;
+      : `<div class="m ${me ? "me" : ""} ${g ? "gifb" : ""}" data-mid="${m.id}">${m.kind === "proof" ? `<div class="tag">Prueba${m.habit ? " · " + esc(m.habit) : ""}</div>` : ""}${media(m)}${m.body && !g ? `<div>${esc(m.body)}</div><button class="cpy" data-act="copymsg" data-mid="${m.id}" aria-label="Copiar mensaje" title="Copiar"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg></button>` : ""}<div class="t">${me ? "" : esc(nameOf(m.sender)) + " · "}${esc(fmtT(m.created_at))}</div></div>`;
+    return { k: m.id, side, bub, row: reactRow(m) };
+  });
+  S.up.forEach((u) => items.push({ k: u.id, side: "r", bub: upItem(u), row: "" }));
+  return items;
+}
+function paintChat(v) {
+  const items = chatItems();
+  if (!items.length) { v.innerHTML = '<div class="msgs"><p class="mut">Aún no hay mensajes. Rompe el hielo.</p></div><div class="chatpad"></div>'; return; }
+  let box = v.querySelector(":scope > .msgs[data-chat]");
+  if (!box) { v.innerHTML = '<div class="msgs" data-chat></div><div class="chatpad"></div>'; box = v.firstElementChild; }
+  const keys = new Set(items.map((i) => i.k)), old = new Map();
+  [...box.children].forEach((n) => (keys.has(n._k) ? old.set(n._k, n) : n.remove()));
+  let at = box.firstElementChild;
+  for (const i of items) {
+    let n = old.get(i.k);
+    if (n && n._b !== i.bub) { if (n === at) at = at.nextElementSibling; n.remove(); n = null; }
+    if (!n) { n = document.createElement("div"); n.className = "mw " + i.side; n._k = i.k; n._b = i.bub; n._r = ""; n.innerHTML = i.bub + '<div class="rw"></div>'; box.insertBefore(n, at); }
+    else if (n === at) at = at.nextElementSibling;
+    else box.insertBefore(n, at);
+    if (n._r !== i.row) { n.lastElementChild.innerHTML = i.row; n._r = i.row; }
+  }
+  S.up.forEach(upUI); voiceUI();
 }
 function claudePrompt(from) {
   const t = today(), ids = [S.user.id, partnerId()].filter(Boolean);
@@ -653,7 +821,8 @@ function render() {
   if (!S.ch) { v.innerHTML = vStart(); return; }
   if (S.tab === "chat") markSeen(); // antes de pintar la barra, para que el contador ya salga a 0
   nav();
-  v.innerHTML = { hoy: vHoy, sem: vSem, duo: vDuo, chat: vChat, mural: vMural, prog: vProg, hab: vHab }[S.tab]();
+  if (S.tab === "chat") paintChat(v);
+  else { v.innerHTML = { hoy: vHoy, sem: vSem, duo: vDuo, mural: vMural, prog: vProg, hab: vHab }[S.tab](); stopRec("review"); stopVoice(); }
   lightbox();
   if (S.tab === "chat" && S.stick) toBottom();
 }
@@ -928,7 +1097,7 @@ function proofDialog() {
   $("#pF").onsubmit = async (ev) => {
     ev.preventDefault(); const f = $("#pFile").files[0]; if (!f) return;
     ev.submitter && (ev.submitter.disabled = true); $("#pS").textContent = "Subiendo…";
-    const r = await upload(f); if (!r) { $("#pS").textContent = "No se pudo subir."; ev.submitter && (ev.submitter.disabled = false); return; }
+    const r = await upload(f, (t, p) => { if ($("#pS")) $("#pS").textContent = `${t} ${Math.round(p * 100)} %`; }); if (!r) { $("#pS").textContent = "No se pudo subir."; ev.submitter && (ev.submitter.disabled = false); return; }
     await send($("#pT").value, { ...r, habit: $("#pH").value || null, kind: "proof" }); d.close(); toast("Prueba enviada 📷");
   };
   d.showModal();
@@ -991,6 +1160,12 @@ document.addEventListener("click", async (e) => {
     catch { const ta = document.createElement("textarea"); ta.value = t; document.body.append(ta); ta.select(); document.execCommand("copy"); ta.remove(); }
     toast("Mensaje copiado");
   }
+  if (a === "view") { if (lpDone) { lpDone = false; return; } return viewer(b.dataset.mid); } // soltar tras mantener pulsado no abre
+  if (a === "vplay") return playVoice(b.closest(".vn"));
+  if (a === "vseek") { const r = b.getBoundingClientRect(); return playVoice(b.closest(".vn"), Math.max(0, Math.min(1, (e.clientX - r.left) / r.width))); }
+  if (a === "vrate") { vnRate = vnRate === 1 ? 1.5 : vnRate === 1.5 ? 2 : 1; player.defaultPlaybackRate = player.playbackRate = vnRate; return voiceUI(); }
+  if (a === "upno") { S.up = S.up.filter((u) => u.id !== b.dataset.u); return render(); }
+  if (a === "upre") { const u = S.up.find((x) => x.id === b.dataset.u); if (u) { upRun(u); render(); } return; }
   if (a === "react") react(b.dataset.mid, b.dataset.e);
   if (a === "pinnew") pinDialog();
   if (a === "pinopen") { S.lb = b.dataset.mid; S.fresh = null; history.pushState({ lb: 1 }, ""); lightbox(); }
@@ -1007,7 +1182,7 @@ document.addEventListener("click", async (e) => {
   if (a === "saveme") { const n = $("#pName").value.trim(); if (!n) return; const { error } = await sb.from("profiles").upsert({ id: me, name: n, goal: $("#pGoal").value.trim() }); if (error) return fail(error); S.profiles[me] = { ...S.profiles[me], name: n, goal: $("#pGoal").value.trim() }; render(); toast("Guardado"); }
   if (a === "savecfg") { const st = $("#cStart").value; if (!st) return; const row = { title: $("#cTitle").value.trim() || "Reto 30 días", start_date: st, days: Math.max(7, Number($("#cDays").value) || 30), block: Math.max(1, Number($("#cBlock").value) || 7) }; const { error } = await sb.from("challenges").update(row).eq("id", S.ch.id); if (error) return fail(error); Object.assign(S.ch, row); render(); toast("Guardado"); }
   if (a === "authmode") { S.authMode = S.authMode === "signup" ? "login" : "signup"; render(); }
-  if (a === "logout") { await sb.auth.signOut(); }
+  if (a === "logout") { localStorage.removeItem(UK); await sb.auth.signOut(); }
 });
 document.addEventListener("change", (e) => {
   const i = e.target;
@@ -1035,47 +1210,66 @@ document.addEventListener("submit", async (e) => {
   } catch (err) { toast(err.message === "Invalid login credentials" ? "Email o contraseña incorrectos" : err.message); }
   finally { if (document.body.contains(btn)) btn.disabled = false; }
 });
-$("#send").onclick = () => { if (rec.mr) return stopRec(true); const i = $("#msgIn"); const v = i.value; i.value = ""; micUI(); send(v); i.focus(); };
+$("#send").onclick = () => { if (rec.st === "review") return sendRec(); if (rec.st === "rec") return stopRec("send"); const i = $("#msgIn"); const v = i.value; i.value = ""; micUI(); send(v); i.focus(); };
 $("#msgIn").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); $("#send").click(); } };
 $("#attach").onclick = () => $("#file").click();
 $("#gifBtn").onclick = () => gifDialog();
 
-/* ---- notas de voz: tocar 🎤 para grabar, ✕ para descartar, ➤ para enviar ---- */
-const rec = { mr: null, chunks: [], t0: 0, timer: 0, keep: false };
-const micMime = () => ["audio/mp4", "audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus"].find((t) => window.MediaRecorder?.isTypeSupported?.(t)) || "";
+/* ---- notas de voz: 🎤 graba, ■ para y deja escucharla, ✕ descarta, Enviar la manda ---- */
+const rec = { st: "", mr: null, stream: null, ctx: null, an: null, chunks: [], lv: [], t0: 0, timer: 0, then: "", file: null, tag: "", url: "", lock: null };
+const RECMAX = 10 * 60; // segundos
+// Primero AAC, que se oye en cualquier móvil; lo demás, si el navegador no sabe grabarlo.
+const micMime = () => ["audio/mp4;codecs=mp4a.40.2", "audio/mp4", "audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus"].find((t) => window.MediaRecorder?.isTypeSupported?.(t)) || "";
 function micUI() {
-  const on = !!rec.mr, txt = $("#msgIn").value.trim() !== "";
-  $("#compose").classList.toggle("recording", on);
-  $("#mic").classList.toggle("hide", on || txt);
-  $("#send").classList.toggle("hide", !on && !txt);
-  if (on) { const s = Math.floor((Date.now() - rec.t0) / 1000); $("#recT").textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; }
+  const txt = $("#msgIn").value.trim() !== "";
+  $("#compose").classList.toggle("recording", rec.st === "rec"); $("#compose").classList.toggle("review", rec.st === "review");
+  $("#mic").classList.toggle("hide", rec.st === "rec" || rec.st === "review" || txt);
+  $("#send").classList.toggle("hide", !(rec.st === "rec" || rec.st === "review" || txt));
+}
+function recTick() {
+  if (rec.an) { const a = new Uint8Array(rec.an.fftSize); rec.an.getByteTimeDomainData(a); let s = 0; for (const x of a) s += ((x - 128) / 128) ** 2; rec.lv.push(Math.sqrt(s / a.length)); } else rec.lv.push(0.05);
+  const secs = (Date.now() - rec.t0) / 1000, n = 32, l = rec.lv.slice(-n);
+  $("#recT").textContent = mmss(secs);
+  $("#recW").innerHTML = Array.from({ length: n }, (_, i) => `<i style="height:${Math.round(10 + Math.min(1, (l[i - n + l.length] || 0) * 5) * 90)}%"></i>`).join("");
+  if (secs >= RECMAX) { toast("Máximo 10 minutos"); stopRec("review"); }
+}
+// La onda del audio en 40 letras, para dibujarla sin tener que descargarlo.
+function recTag(secs) {
+  const l = rec.lv.length ? rec.lv : [0.05], at = (i) => Math.floor((i * l.length) / VN);
+  const b = Array.from({ length: VN }, (_, i) => Math.max(...l.slice(at(i), Math.max(at(i) + 1, at(i + 1))))), mx = Math.max(...b, 0.02);
+  return `_w${b.map((x) => Math.round((x / mx) * 35).toString(36)).join("")}_d${Math.max(1, Math.round(secs))}`;
 }
 async function startRec() {
+  if (rec.st) return;
   if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) return toast("Este navegador no deja grabar audio.");
-  let stream;
-  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
-  catch { return toast("Sin permiso para el micrófono. Actívalo en los ajustes del navegador."); }
-  const type = micMime();
-  const mr = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
-  Object.assign(rec, { mr, chunks: [], t0: Date.now(), keep: false });
+  rec.st = "wait"; stopVoice();
+  // Sin cancelación de eco, Android graba con calidad normal y no con la de una llamada. En iPhone conviene dejarla.
+  try { rec.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: isIOS(), noiseSuppression: true, autoGainControl: true } }); }
+  catch (e) { rec.st = ""; return toast(e.name === "NotFoundError" ? "No encuentro ningún micrófono." : e.name === "NotReadableError" ? "Otra aplicación está usando el micrófono." : "Sin permiso para el micrófono. Actívalo en los ajustes del navegador."); }
+  const type = micMime(), stream = rec.stream, mr = new MediaRecorder(stream, { ...(type ? { mimeType: type } : {}), audioBitsPerSecond: 96000 });
+  Object.assign(rec, { st: "rec", mr, chunks: [], lv: [], t0: Date.now(), then: "review", an: null });
+  try { rec.ctx = new (window.AudioContext || window.webkitAudioContext)(); rec.ctx.resume?.(); rec.an = rec.ctx.createAnalyser(); rec.an.fftSize = 2048; rec.ctx.createMediaStreamSource(stream).connect(rec.an); } catch { rec.an = null; }
+  navigator.wakeLock?.request("screen").then((l) => { if (rec.st === "rec") rec.lock = l; else l.release(); }).catch(() => {});
   mr.ondataavailable = (e) => { if (e.data?.size) rec.chunks.push(e.data); };
-  mr.onstop = () => {
-    stream.getTracks().forEach((t) => t.stop());
-    clearInterval(rec.timer); rec.mr = null; micUI();
+  mr.onstop = () => { // también llega aquí si el sistema corta el micro (una llamada): lo grabado no se pierde
     const secs = (Date.now() - rec.t0) / 1000;
-    if (!rec.keep) return;
-    if (secs < 1) return toast("Audio demasiado corto");
+    clearInterval(rec.timer); stream.getTracks().forEach((t) => t.stop()); rec.ctx?.close().catch(() => {}); rec.lock?.release().catch(() => {});
+    Object.assign(rec, { lock: null, ctx: null, mr: null, st: "" });
+    if (rec.then === "drop") return micUI();
+    if (secs < 1 || !rec.chunks.length) { micUI(); return toast("Audio demasiado corto"); }
     const mime = (mr.mimeType || type || "audio/webm").split(";")[0];
-    const ext = mime.includes("mp4") ? "m4a" : mime.includes("ogg") ? "ogg" : "webm";
-    sendFile(new File(rec.chunks, `audio.${ext}`, { type: mime }));
+    rec.file = new File(rec.chunks, "audio." + (mime.includes("mp4") ? "m4a" : mime.includes("ogg") ? "ogg" : "webm"), { type: mime }); rec.tag = recTag(secs); rec.chunks = [];
+    if (rec.then === "send") return sendRec();
+    rec.st = "review"; rec.url = URL.createObjectURL(rec.file); $("#recP").innerHTML = voice("rec", rec.url, rec.tag); voiceUI(); micUI();
   };
-  mr.start(250);
-  rec.timer = setInterval(() => { micUI(); if (Date.now() - rec.t0 > 5 * 60 * 1000) stopRec(true); }, 250);
-  micUI();
+  mr.start(250); rec.timer = setInterval(recTick, 60); recTick(); micUI();
 }
-function stopRec(keep) { if (!rec.mr) return; rec.keep = keep; rec.mr.stop(); }
+function stopRec(then) { if (rec.st !== "rec" || rec.mr.state === "inactive") return; rec.then = then; rec.mr.stop(); }
+function dropRec() { if (vnId === "rec") { stopVoice(); vnId = null; } if (rec.url) URL.revokeObjectURL(rec.url); Object.assign(rec, { st: "", file: null, url: "" }); $("#recP").innerHTML = ""; micUI(); }
+function sendRec() { const f = rec.file, t = rec.tag; dropRec(); if (f) enqueue(f, "", t); }
 $("#mic").onclick = () => startRec();
-$("#recX").onclick = () => stopRec(false);
+$("#recS").onclick = () => stopRec("review");
+$("#recX").onclick = () => (rec.st === "review" ? dropRec() : stopRec("drop"));
 $("#msgIn").addEventListener("input", micUI);
 // Cerrar la foto ampliada: con la ✕, tocando fuera, con Escape o con el botón atrás del móvil.
 function closeLb() {
@@ -1087,10 +1281,12 @@ function closeLb() {
 $("#lb").addEventListener("click", (e) => { if (e.target.id === "lb" || e.target.closest("#lbX")) closeLb(); });
 addEventListener("keydown", (e) => { if (e.key === "Escape") closeLb(); });
 addEventListener("popstate", () => { if (S.lb) { S.lb = null; lightbox(); } });
-async function sendFile(f) { if (!f) return; toast("Subiendo…"); const r = await upload(f); if (r) { const t = $("#msgIn").value; $("#msgIn").value = ""; micUI(); send(t, r); } }
-$("#file").onchange = $("#gifFile").onchange = (e) => { const f = e.target.files[0]; e.target.value = ""; sendFile(f); };
-// Pegar una imagen o GIF en la caja de texto también lo envía.
-$("#msgIn").addEventListener("paste", (e) => { const f = [...(e.clipboardData?.files || [])].find((x) => x.type.startsWith("image/")); if (f) { e.preventDefault(); sendFile(f); } });
+$("#file").onchange = (e) => { const f = [...e.target.files]; e.target.value = ""; if (f.length) attachDialog(f); };
+$("#gifFile").onchange = (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) enqueue(f); };
+// En el ordenador también vale pegar una imagen en la caja de texto o soltar archivos encima del chat.
+$("#msgIn").addEventListener("paste", (e) => { const f = [...(e.clipboardData?.files || [])]; if (f.length) { e.preventDefault(); attachDialog(f); } });
+addEventListener("dragover", (e) => { if (S.ch && S.tab === "chat" && e.dataTransfer?.types.includes("Files")) e.preventDefault(); });
+addEventListener("drop", (e) => { if (S.ch && S.tab === "chat" && e.dataTransfer?.files.length) { e.preventDefault(); attachDialog(e.dataTransfer.files); } });
 micUI();
 addEventListener("hashchange", () => { const t = location.hash.slice(1); if (TABS.some(([k]) => k === t) && t !== S.tab) { S.tab = t; render(); } });
 
