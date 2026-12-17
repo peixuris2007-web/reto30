@@ -14,6 +14,7 @@ const diff = (a, b) => Math.round((parse(b) - parse(a)) / 864e5);
 const today = () => ymd(new Date());
 const fmtDay = (s) => parse(s).toLocaleDateString("es-ES", { weekday: "long", day: "numeric", month: "long" });
 const fmtT = (ts) => { const d = new Date(ts); return (ymd(d) === today() ? "" : d.toLocaleDateString("es-ES", { day: "numeric", month: "short" }) + " ") + pad(d.getHours()) + ":" + pad(d.getMinutes()); };
+const CACHE_V = "v21";
 const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
 const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
@@ -783,7 +784,7 @@ function vHab() {
   <h2>Notificaciones</h2><div class="card"><p style="margin-top:0">${esc(pushTxt)}</p>${pushHint === "off" ? '<button class="b" data-act="push">Activar notificaciones</button>' : ""}${pushHint === "on" ? '<button data-act="testpush">Probar</button>' : ""}</div>
   <h2>Mi perfil</h2><div class="card form"><label>Tu nombre<input id="pName" value="${esc(me.name || "")}" maxlength="30"></label><label>Qué quieres conseguir en estos ${total()} días<textarea id="pGoal">${esc(me.goal || "")}</textarea></label><button data-act="saveme">Guardar</button></div>
   <h2>El reto</h2><div class="card form"><div>Código para invitar: <b>${esc(S.ch.code)}</b></div><label>Nombre del reto<input id="cTitle" value="${esc(S.ch.title)}" maxlength="40"></label><label>Fecha de inicio<input type="date" id="cStart" value="${esc(S.ch.start_date)}"></label><div class="grid2" style="gap:12px"><label>Duración (días)<input type="number" id="cDays" min="7" max="365" value="${total()}"></label><label>Revisión cada (días)<input type="number" id="cBlock" min="1" max="120" value="${block()}"></label></div><button data-act="savecfg">Guardar</button></div>
-  <p style="margin:24px 0"><button class="link" data-act="logout">Cerrar sesión</button></p>`;
+  <p style="margin:24px 0"><button class="link" data-act="logout">Cerrar sesión</button> · <button class="link" data-act="diag">Copiar diagnóstico</button></p>`;
 }
 function vAuth() {
   const up = S.authMode === "signup";
@@ -1183,6 +1184,14 @@ document.addEventListener("click", async (e) => {
   if (a === "savecfg") { const st = $("#cStart").value; if (!st) return; const row = { title: $("#cTitle").value.trim() || "Reto 30 días", start_date: st, days: Math.max(7, Number($("#cDays").value) || 30), block: Math.max(1, Number($("#cBlock").value) || 7) }; const { error } = await sb.from("challenges").update(row).eq("id", S.ch.id); if (error) return fail(error); Object.assign(S.ch, row); render(); toast("Guardado"); }
   if (a === "authmode") { S.authMode = S.authMode === "signup" ? "login" : "signup"; render(); }
   if (a === "logout") { localStorage.removeItem(UK); await sb.auth.signOut(); }
+  if (a === "diag") {
+    // Para averiguar fallos de pantalla que solo salen en un móvil: posición y estilo de la cabecera y sus tarjetas.
+    const box = (el) => { if (!el) return null; const r = el.getBoundingClientRect(), c = getComputedStyle(el); return { tag: el.tagName, cls: el.className?.baseVal ?? el.className, x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height), disp: c.display, pos: c.position, bg: c.backgroundColor }; };
+    const q = (sel) => [...document.querySelectorAll(sel)].map(box);
+    const info = { v: CACHE_V, ua: navigator.userAgent, standalone: standalone(), vw: innerWidth, vh: innerHeight, dpr: devicePixelRatio, sy: scrollY, hdr: box($("#hdr")), duo: q("#hdr .duo"), pl: q("#hdr .pl"), svg: q("#hdr .pl svg"), plKids: q("#hdr .pl > div"), media: q("video,audio,iframe,embed,object"), atPoint: (() => { const pl = $("#hdr .pl svg"); if (!pl) return null; const r = pl.getBoundingClientRect(); return box(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); })() };
+    const t = JSON.stringify(info);
+    try { await navigator.clipboard.writeText(t); toast("Diagnóstico copiado. Pégalo en el chat con Claude."); } catch { prompt("Copia este texto:", t); }
+  }
 });
 document.addEventListener("change", (e) => {
   const i = e.target;

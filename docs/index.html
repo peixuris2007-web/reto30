@@ -40,9 +40,10 @@ header{background:var(--blue);color:#fff;padding:calc(14px + var(--st)) 0 20px}
 header .day{font-size:clamp(44px,12vw,80px);margin:0}
 header .day small{font-size:.42em;opacity:.7}
 header .sub{opacity:.85;font-size:15px}
-.duo{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:16px}
-.pl{background:rgba(255,255,255,.1);border-radius:18px;padding:12px;display:flex;gap:10px;align-items:center}
-.pl svg{flex:none}
+.duo{display:flex;gap:12px;margin-top:16px;position:relative}
+.pl{flex:1 1 0;width:0;position:relative;background:rgba(255,255,255,.1);border-radius:18px;padding:12px;display:flex;gap:10px;align-items:center;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.pl > div{flex:1 1 auto;min-width:0}
+.pl svg{flex:none;display:block;width:56px;height:56px;pointer-events:none}
 .pl .n{font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pl .s{font-size:13px;opacity:.85}
 .pl .st{font-family:Anton,sans-serif;font-size:26px;line-height:1}
